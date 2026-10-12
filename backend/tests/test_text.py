@@ -27,6 +27,10 @@ def test_normalize_unit(text, expected):
      {"name": "toor dal", "unit": "500 g", "price": 60.0, "quantity": 12}),
     ("toned milk 500ml 25/- 40 nos",
      {"name": "toned milk", "unit": "500 ml", "price": 25.0, "quantity": 40}),
+    ("jaggery 1kg 90rs 15 packets",
+     {"name": "jaggery", "unit": "1 kg", "price": 90.0, "quantity": 15}),
+    ("coconut oil 500ml rs 120 8 bottles",
+     {"name": "coconut oil", "unit": "500 ml", "price": 120.0, "quantity": 8}),
     ("thakkali",
      {"name": "thakkali", "unit": None, "price": None, "quantity": None}),
 ])

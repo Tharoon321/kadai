@@ -160,6 +160,20 @@ def test_role_pages_refuse_other_roles(client, role, path):
     assert client.get(path).status_code == 403
 
 
+def test_allowed_origins_reads_env(monkeypatch):
+    from app.main import allowed_origins
+    monkeypatch.delenv("FRONTEND_ORIGINS", raising=False)
+    assert allowed_origins() == ["http://localhost:5173", "http://127.0.0.1:5173"]
+    monkeypatch.setenv("FRONTEND_ORIGINS", " https://kadai.netlify.app/ ,, https://kadai.example ")
+    assert allowed_origins()[2:] == ["https://kadai.netlify.app", "https://kadai.example"]
+
+
+def test_cors_allows_dev_server(client):
+    response = client.options("/health", headers={"Origin": "http://localhost:5173",
+                                                   "Access-Control-Request-Method": "GET"})
+    assert response.headers.get("access-control-allow-origin") == "http://localhost:5173"
+
+
 def test_me_returns_the_profile(client):
     from app.auth import get_current_user
     use_db(FakeDB({}))

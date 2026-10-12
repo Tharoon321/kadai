@@ -1,5 +1,6 @@
 """Kadai API. Run with: uvicorn app.main:app --reload (from the backend folder)."""
 import logging
+import os
 
 from dotenv import load_dotenv
 
@@ -20,9 +21,16 @@ log = logging.getLogger("kadai")
 
 app = FastAPI(title="Kadai API")
 
+
+def allowed_origins() -> list[str]:
+    """The Vite dev server, plus any sites in FRONTEND_ORIGINS (comma-separated, e.g. the Netlify URL)."""
+    extra = [origin.strip().rstrip("/") for origin in os.getenv("FRONTEND_ORIGINS", "").split(",")]
+    return ["http://localhost:5173", "http://127.0.0.1:5173", *[origin for origin in extra if origin]]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],  # Vite dev server
+    allow_origins=allowed_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )

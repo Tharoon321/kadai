@@ -27,9 +27,11 @@ PRICE_RE = re.compile(
     + r"|" + _NUM + r"\s*(?:(?:rs|rupees?)\b\.?|₹|/-)",  # 280rs, 280 rupees, 280/-
     re.IGNORECASE,
 )
+# Runs after the pack size is cut out, so "15 packets" here means 15 in stock.
 STOCK_RE = re.compile(
-    r"\b(?:stock|qty|quantity)\s*[:=-]?\s*(\d+)"                  # stock 10, qty: 10
-    + r"|\b(\d+)\s*(?:bags?|nos?|units?|in stock|left|available)\b",  # 10 bags, 10 nos
+    r"\b(?:stock|qty|quantity)\s*[:=-]?\s*(\d+)"  # stock 10, qty: 10
+    + r"|\b(\d+)\s*(?:bags?|nos?|units?|packets?|packs?|pcs|pieces|boxes|box|bottles?|tins?"
+    + r"|in stock|left|available)\b",             # 10 bags, 15 packets
     re.IGNORECASE,
 )
 FILLER_RE = re.compile(r"\b(?:for|at|each|per|price|rate|only)\b|[@/:=\-]")
