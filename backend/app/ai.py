@@ -1,0 +1,140 @@
+"""OpenRouter calls. The LLM only cleans text and writes short sentences.
+
+Every function has a timeout and a plain-Python fallback, so the app keeps
+working when OpenRouter is slow, down, or has no API key set.
+"""
+import json
+import logging
+import os
+import re
+from decimal import Decimal
+
+import httpx
+
+from app.services.basket import best_store_facts, facts_text, fallback_explanation
+from app.services.text import clean_text, parse_listing, validate_listing
+
+log = logging.getLogger(__name__)
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+TIMEOUT_SECONDS = 8.0
+
+NORMALIZE_PROMPT = (
+    "You turn a shopper's product search into a short English product name. "
+    "The search may be in English, Tamil script or Tanglish, and may have typos. "
+    "Reply with only the product name in lowercase, nothing else. "
+    "Examples: thakkali -> tomato; vengayam -> onion; paal -> milk; "
+    "tomoto -> tomato; ponni arisi -> ponni rice."
+)
+
+PARSE_PROMPT = (
+    "You read a shopkeeper's message about one product they sell. It may be in English, "
+    "Tamil or Tanglish. Reply with only a JSON object with these keys: "
+    '"name" (short lowercase English product name), '
+    '"unit" (pack size such as "5 kg", "500 ml", "1 pc"; use only kg, g, l, ml, pc, pack, strip, dozen, m), '
+    '"price" (rupees for one pack, exactly as written), '
+    '"quantity" (how many packs are in stock, exactly as written). '
+    "Copy numbers exactly as written and never calculate anything. "
+    "Use null for anything the message does not say."
+)
+
+EXPLAIN_PROMPT = (
+    "Write exactly 2 short, friendly sentences telling a shopper why this store is the "
+    "best choice for their basket. Use only the facts given. Do not calculate anything "
+    "and do not use any number that is not in the facts."
+)
+
+_NAME_RE = re.compile(r"^[a-z0-9 .\-]{1,60}$")
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _chat(system: str, user: str, max_tokens: int) -> str | None:
+    """Send one chat request to OpenRouter. Returns the reply text, or None on any failure."""
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    model = os.getenv("OPENROUTER_MODEL")
+    if not api_key or not model:
+        return None
+    try:
+        response = httpx.post(
+            OPENROUTER_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "model": model,
+                "temperature": 0,
+                "max_tokens": max_tokens,
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+            },
+            timeout=TIMEOUT_SECONDS,
+        )
+        response.raise_for_status()
+        reply = response.json()["choices"][0]["message"]["content"]
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as exc:
+        log.warning("OpenRouter call failed, using fallback: %s", exc)
+        return None
+    if not isinstance(reply, str) or not reply.strip():
+        return None
+    return reply.strip()
+
+
+def normalize_query(text: str) -> str:
+    """Clean a search into a lowercase English product name ("thakkali" -> "tomato").
+
+    Fallback: the raw text, lowercased with extra spaces removed.
+    """
+    fallback = clean_text(text)
+    if not fallback:
+        return ""
+    reply = _chat(NORMALIZE_PROMPT, fallback, max_tokens=20)
+    name = clean_text(reply).strip(" .")
+    if name and _NAME_RE.match(name) and len(name.split()) <= 6:
+        return name
+    return fallback
+
+
+def _extract_json(reply: str) -> object:
+    """Pull the JSON object out of a reply, even if it is wrapped in ``` fences."""
+    match = re.search(r"\{.*\}", reply, re.DOTALL)
+    if not match:
+        raise ValueError("no JSON object in reply")
+    return json.loads(match.group())
+
+
+def parse_shopkeeper_input(text: str) -> dict:
+    """Read 'ponni rice 5kg 280rs 10 bags' into {name, unit, price, quantity, source}.
+
+    source is "ai" or "fallback". The fallback uses regular expressions and
+    leaves anything it can't find as None.
+    """
+    reply = _chat(PARSE_PROMPT, text, max_tokens=80)
+    if reply:
+        try:
+            return {**validate_listing(_extract_json(reply)), "source": "ai"}
+        except ValueError as exc:
+            log.warning("LLM listing rejected, using fallback: %s", exc)
+    return {**parse_listing(text), "source": "fallback"}
+
+
+def _numbers_are_from(reply: str, source: str) -> bool:
+    """True if every number in the reply also appears in the source facts."""
+    allowed = {Decimal(n) for n in _NUMBER_RE.findall(source)}
+    return all(Decimal(n) in allowed for n in _NUMBER_RE.findall(reply))
+
+
+def explain_basket(result: list[dict]) -> str:
+    """Two short sentences about the cheapest store, from compare_basket rows.
+
+    Python works out every number first. The LLM only words them, and a reply
+    with any number that isn't in the facts is thrown away.
+    """
+    facts = best_store_facts(result)
+    fallback = fallback_explanation(facts)
+    if facts is None:
+        return fallback
+    source = facts_text(facts)
+    reply = _chat(EXPLAIN_PROMPT, source, max_tokens=120)
+    if reply and len(reply) <= 400 and _numbers_are_from(reply, source):
+        return reply
+    return fallback

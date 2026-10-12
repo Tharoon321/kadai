@@ -1,0 +1,53 @@
+"""services/text.py: cleaning, unit spelling, and the no-LLM listing parser."""
+import pytest
+
+from app.services.text import clean_text, normalize_unit, parse_listing, validate_listing
+
+
+def test_clean_text():
+    assert clean_text('  "Ponni"   Rice!! ') == "ponni rice"
+    assert clean_text(None) == ""
+    assert clean_text("தக்காளி") == "தக்காளி"  # Tamil letters are kept
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("5kg", "5 kg"), ("500 Grams", "500 g"), ("1 Pcs", "1 pc"),
+    ("1.50 ltr", "1.5 l"), ("2 packets", "2 pack"), ("5 bags", None), ("kg", None),
+])
+def test_normalize_unit(text, expected):
+    assert normalize_unit(text) == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("ponni rice 5kg 280rs 10 bags",
+     {"name": "ponni rice", "unit": "5 kg", "price": 280.0, "quantity": 10}),
+    ("Sugar 1 kg Rs.45 stock 30",
+     {"name": "sugar", "unit": "1 kg", "price": 45.0, "quantity": 30}),
+    ("₹60 toor dal 500 grams qty: 12",
+     {"name": "toor dal", "unit": "500 g", "price": 60.0, "quantity": 12}),
+    ("toned milk 500ml 25/- 40 nos",
+     {"name": "toned milk", "unit": "500 ml", "price": 25.0, "quantity": 40}),
+    ("thakkali",
+     {"name": "thakkali", "unit": None, "price": None, "quantity": None}),
+])
+def test_parse_listing(text, expected):
+    assert parse_listing(text) == expected
+
+
+def test_validate_listing_cleans_good_data():
+    assert validate_listing({"name": " Ponni Rice ", "unit": "5kg", "price": "280", "quantity": 10.0}) == {
+        "name": "ponni rice", "unit": "5 kg", "price": 280.0, "quantity": 10}
+
+
+@pytest.mark.parametrize("data", [
+    "not a dict",
+    {"name": "", "unit": "1 kg", "price": 10, "quantity": 1},
+    {"name": "rice", "unit": "1 sack", "price": 10, "quantity": 1},
+    {"name": "rice", "unit": "1 kg", "price": 0, "quantity": 1},
+    {"name": "rice", "unit": "1 kg", "price": "ten", "quantity": 1},
+    {"name": "rice", "unit": "1 kg", "price": 10, "quantity": -1},
+    {"name": "rice", "unit": "1 kg", "price": 10, "quantity": 2.5},
+])
+def test_validate_listing_rejects_bad_data(data):
+    with pytest.raises(ValueError):
+        validate_listing(data)

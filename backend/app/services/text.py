@@ -1,0 +1,122 @@
+"""Plain-Python text helpers: cleaning searches and reading product listings.
+
+These are the fallbacks used when the LLM is down, and the validators
+that check whatever the LLM returns.
+"""
+import re
+
+# Every spelling we accept for a unit, mapped to the unit the database stores.
+UNIT_WORDS = {
+    "kg": "kg", "kgs": "kg", "kilo": "kg", "kilos": "kg",
+    "g": "g", "gm": "g", "gms": "g", "gram": "g", "grams": "g",
+    "l": "l", "ltr": "l", "ltrs": "l", "litre": "l", "litres": "l", "liter": "l", "liters": "l",
+    "ml": "ml",
+    "pc": "pc", "pcs": "pc", "piece": "pc", "pieces": "pc",
+    "pack": "pack", "packs": "pack", "packet": "pack", "packets": "pack",
+    "strip": "strip", "strips": "strip",
+    "dozen": "dozen",
+    "m": "m", "mtr": "m", "metre": "m", "metres": "m", "meter": "m", "meters": "m",
+}
+
+_NUM = r"(\d+(?:\.\d+)?)"
+_UNITS = "|".join(sorted(UNIT_WORDS, key=len, reverse=True))  # longest first: "kgs" before "kg"
+
+UNIT_RE = re.compile(_NUM + r"\s*(" + _UNITS + r")\b", re.IGNORECASE)
+PRICE_RE = re.compile(
+    r"(?:\b(?:rs|inr)\.?|₹)\s*" + _NUM            # rs 280, rs.280, ₹280
+    + r"|" + _NUM + r"\s*(?:(?:rs|rupees?)\b\.?|₹|/-)",  # 280rs, 280 rupees, 280/-
+    re.IGNORECASE,
+)
+STOCK_RE = re.compile(
+    r"\b(?:stock|qty|quantity)\s*[:=-]?\s*(\d+)"                  # stock 10, qty: 10
+    + r"|\b(\d+)\s*(?:bags?|nos?|units?|in stock|left|available)\b",  # 10 bags, 10 nos
+    re.IGNORECASE,
+)
+FILLER_RE = re.compile(r"\b(?:for|at|each|per|price|rate|only)\b|[@/:=\-]")
+
+# Same rule as the CHECK on products.unit
+DB_UNIT_RE = re.compile(r"^[0-9]+(\.[0-9]+)? (kg|g|l|ml|pc|pack|strip|dozen|m)$")
+
+
+def clean_text(text: str | None) -> str:
+    """Lowercase, drop quotes and brackets, and collapse spaces. Keeps Tamil letters."""
+    if not text:
+        return ""
+    text = re.sub(r"[\"'`!?,;()\[\]{}]", " ", text.lower())
+    return " ".join(text.split())
+
+
+def _number(value: str) -> str:
+    """'5' -> '5', '1.50' -> '1.5', '2.0' -> '2'."""
+    return f"{float(value):g}"
+
+
+def normalize_unit(text: str) -> str | None:
+    """Turn '5kg', '500 Grams', '1 Pcs' into the database form ('5 kg'). None if not a unit."""
+    match = re.fullmatch(_NUM + r"\s*(" + _UNITS + r")", clean_text(text), re.IGNORECASE)
+    if not match:
+        return None
+    return f"{_number(match.group(1))} {UNIT_WORDS[match.group(2).lower()]}"
+
+
+def _take(pattern: re.Pattern, text: str) -> tuple[re.Match | None, str]:
+    """Find the pattern and return (match, text with the match cut out)."""
+    match = pattern.search(text)
+    if not match:
+        return None, text
+    return match, text[: match.start()] + " " + text[match.end():]
+
+
+def _first_group(match: re.Match) -> str:
+    return next(group for group in match.groups() if group)
+
+
+def parse_listing(text: str) -> dict:
+    """Read a shopkeeper's message like 'ponni rice 5kg 280rs 10 bags' without the LLM.
+
+    Returns {name, unit, price, quantity}. Anything it can't find is None,
+    so the shopkeeper fills it in on the form.
+    """
+    rest = clean_text(text)
+
+    price_match, rest = _take(PRICE_RE, rest)
+    unit_match, rest = _take(UNIT_RE, rest)
+    stock_match, rest = _take(STOCK_RE, rest)
+    name = " ".join(FILLER_RE.sub(" ", rest).split()).strip(" .")
+
+    unit = None
+    if unit_match:
+        unit = f"{_number(unit_match.group(1))} {UNIT_WORDS[unit_match.group(2).lower()]}"
+
+    return {
+        "name": name or None,
+        "unit": unit,
+        "price": float(_first_group(price_match)) if price_match else None,
+        "quantity": int(_first_group(stock_match)) if stock_match else None,
+    }
+
+
+def validate_listing(data: object) -> dict:
+    """Check a listing the LLM returned. Raises ValueError if anything is missing or wrong."""
+    if not isinstance(data, dict):
+        raise ValueError("listing is not a JSON object")
+
+    name = clean_text(str(data.get("name") or ""))
+    if not name or len(name) > 80:
+        raise ValueError("bad name")
+
+    unit = normalize_unit(str(data.get("unit") or ""))
+    if unit is None or not DB_UNIT_RE.match(unit):
+        raise ValueError("bad unit")
+
+    try:
+        price = float(data.get("price"))
+        quantity_value = float(data.get("quantity"))
+    except (TypeError, ValueError):
+        raise ValueError("price or quantity is not a number") from None
+    if not 0 < price <= 1_000_000:
+        raise ValueError("price out of range")
+    if quantity_value < 0 or not quantity_value.is_integer():
+        raise ValueError("quantity must be a whole number, 0 or more")
+
+    return {"name": name, "unit": unit, "price": round(price, 2), "quantity": int(quantity_value)}

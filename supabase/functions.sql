@@ -170,6 +170,47 @@ as $$
 $$;
 
 
+-- Stores with lat/lng and open/visible flags worked out, for the API.
+-- Filter by one store, by owner, or pass nothing to get all stores.
+create or replace function get_stores(
+  p_store_id bigint default null,
+  p_owner_id uuid   default null
+)
+returns table (
+  store_id        bigint,
+  owner_id        uuid,
+  name            text,
+  phone           text,
+  address         text,
+  lat             double precision,
+  lng             double precision,
+  open_time       time,
+  close_time      time,
+  status          text,
+  suspended_until timestamptz,
+  wallet_balance  numeric,
+  created_at      timestamptz,
+  is_open         boolean,
+  is_visible      boolean
+)
+language sql
+stable
+set search_path = public, extensions
+as $$
+  select s.store_id, s.owner_id, s.name, s.phone, s.address,
+         st_y(s.location::geometry),
+         st_x(s.location::geometry),
+         s.open_time, s.close_time, s.status, s.suspended_until,
+         s.wallet_balance, s.created_at,
+         is_open_now(s.open_time, s.close_time),
+         is_store_visible(s.status, s.suspended_until)
+  from stores s
+  where (p_store_id is null or s.store_id = p_store_id)
+    and (p_owner_id is null or s.owner_id = p_owner_id)
+  order by s.store_id;
+$$;
+
+
 -- =====================================================================
 -- search_nearby: products matching a search, in visible stores within
 -- the radius. Typos still match through pg_trgm.
