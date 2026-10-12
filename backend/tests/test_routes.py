@@ -148,6 +148,15 @@ def test_admin_routes_need_login(client):
     assert client.get("/admin/complaints").status_code == 401
 
 
+def test_me_returns_the_profile(client):
+    from app.auth import get_current_user
+    use_db(FakeDB({}))
+    assert client.get("/me").status_code == 401
+    profile = {"user_id": "u1", "full_name": "Priya", "phone": None, "role": "customer"}
+    app.dependency_overrides[get_current_user] = lambda: profile
+    assert client.get("/me").json() == profile
+
+
 def test_creating_a_store_needs_login(client):
     use_db(FakeDB({}))
     response = client.post("/stores", json={})

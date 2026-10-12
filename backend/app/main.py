@@ -5,11 +5,12 @@ from dotenv import load_dotenv
 
 load_dotenv()  # read backend/.env before anything looks at env vars
 
-from fastapi import FastAPI, Request  # noqa: E402
+from fastapi import Depends, FastAPI, Request  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 from postgrest.exceptions import APIError  # noqa: E402
 
+from app.auth import get_current_user  # noqa: E402
 from app.routes import (  # noqa: E402
     admin, basket, complaints, delivery, notifications, orders, products, search, stores,
 )
@@ -55,3 +56,9 @@ def database_error(request: Request, exc: APIError) -> JSONResponse:
 def health():
     """Quick check that the server is up."""
     return {"status": "ok"}
+
+
+@app.get("/me")
+def me(user: dict = Depends(get_current_user)):
+    """The logged-in user's profile and role. The frontend uses it after login."""
+    return user

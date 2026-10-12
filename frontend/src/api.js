@@ -1,0 +1,108 @@
+// Every call to the Kadai backend lives here.
+import { supabase } from './supabase'
+
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '')
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function authHeader() {
+  if (!supabase) return {}
+  const { data } = await supabase.auth.getSession()
+  const token = data.session?.access_token
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+// Turn a FastAPI error body into one sentence a person can read.
+function errorMessage(status, body) {
+  const detail = body?.detail
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    const fields = [...new Set(detail.map((d) => d.loc?.slice(1).join(' ')).filter(Boolean))]
+    return fields.length ? `Please check: ${fields.join(', ')}.` : 'Some details are not valid.'
+  }
+  if (status === 401) return 'Please log in first.'
+  if (status === 403) return "You don't have permission to do that."
+  if (status === 404) return "We couldn't find that."
+  return 'Something went wrong on our side. Please try again.'
+}
+
+async function request(path, { method = 'GET', body, params } = {}) {
+  const url = new URL(API_URL + path)
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, value)
+  }
+  const headers = await authHeader()
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+
+  let response
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError("Can't reach Kadai right now. Check your internet connection and try again.", 0)
+  }
+  if (response.status === 204) return null
+  const data = await response.json().catch(() => null)
+  if (!response.ok) throw new ApiError(errorMessage(response.status, data), response.status)
+  return data
+}
+
+// ---------- account ----------
+export const getMe = () => request('/me')
+
+// ---------- search and stores ----------
+export const searchProducts = ({ q, lat, lng, radiusKm = 5, sortBy = 'distance' }) =>
+  request('/search', { params: { q, lat, lng, radius_km: radiusKm, sort_by: sortBy } })
+
+export const getStore = (storeId) => request(`/stores/${storeId}`)
+export const getStoreProducts = (storeId) => request(`/stores/${storeId}/products`)
+
+// ---------- basket ----------
+// items: [{ name, qty }]
+export const compareBasket = ({ items, lat, lng, radiusKm = 5 }) =>
+  request('/basket/compare', {
+    method: 'POST',
+    body: {
+      items: items.map((item) => ({ product_name: item.name, qty: item.qty })),
+      lat,
+      lng,
+      radius_km: radiusKm,
+    },
+  })
+
+// ---------- orders ----------
+// items: [{ productId, qty }]
+export const placeOrder = ({ storeId, deliveryMode, items }) =>
+  request('/orders', {
+    method: 'POST',
+    body: {
+      store_id: storeId,
+      delivery_mode: deliveryMode,
+      items: items.map((item) => ({ product_id: item.productId, qty: item.qty })),
+    },
+  })
+
+export const myOrders = () => request('/orders/mine')
+export const getOrder = (orderId) => request(`/orders/${orderId}`)
+export const changeOrderStatus = (orderId, status, pickupCode) =>
+  request(`/orders/${orderId}/status`, {
+    method: 'PUT',
+    body: { status, ...(pickupCode ? { pickup_code: pickupCode } : {}) },
+  })
+
+// ---------- price reports ----------
+export const fileComplaint = ({ productId, claimedPrice, photoUrl }) =>
+  request('/complaints', {
+    method: 'POST',
+    body: { product_id: productId, claimed_price: claimedPrice, photo_url: photoUrl || null },
+  })
+
+export const myComplaints = () => request('/complaints/mine')
