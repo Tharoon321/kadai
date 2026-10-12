@@ -132,7 +132,7 @@ def test_order_and_delivery_routes_need_login(client, method, path):
 @pytest.mark.parametrize("role", ["customer", "shopkeeper", "delivery"])
 @pytest.mark.parametrize("method, path", [
     ("GET", "/admin/complaints"), ("PUT", "/admin/complaints/1"),
-    ("POST", "/admin/penalties"), ("GET", "/admin/stores"),
+    ("POST", "/admin/penalties"), ("GET", "/admin/stores"), ("POST", "/admin/stores/1/reinstate"),
 ])
 def test_admin_routes_refuse_other_roles(client, role, method, path):
     from app.auth import get_current_user
@@ -146,6 +146,18 @@ def test_admin_routes_refuse_other_roles(client, role, method, path):
 def test_admin_routes_need_login(client):
     use_db(FakeDB({}))
     assert client.get("/admin/complaints").status_code == 401
+
+
+@pytest.mark.parametrize("role, path", [
+    ("customer", "/stores/1/reports"), ("delivery", "/stores/1/reports"),
+    ("customer", "/delivery/me"), ("shopkeeper", "/delivery/jobs"),
+])
+def test_role_pages_refuse_other_roles(client, role, path):
+    from app.auth import get_current_user
+    use_db(FakeDB({}))
+    app.dependency_overrides[get_current_user] = lambda: {"user_id": "u1", "full_name": "X",
+                                                          "phone": None, "role": role}
+    assert client.get(path).status_code == 403
 
 
 def test_me_returns_the_profile(client):

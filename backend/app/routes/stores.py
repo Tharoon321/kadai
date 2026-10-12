@@ -69,6 +69,37 @@ def store_products(store_id: int, db=Depends(get_db)):
             .eq("store_id", store_id).order("name_normalized").execute().data)
 
 
+@router.get("/{store_id}/reports")
+def store_reports(store_id: int, user: dict = Depends(require_role("shopkeeper")), db=Depends(get_db)):
+    """For the owner: their store's status, wallet, complaints and penalties.
+
+    Complaints don't say which customer reported them.
+    """
+    check_store_owner(db, store_id, user)
+    store = fetch_stores(db, store_id=store_id)[0]
+    complaints = (db.table("complaints")
+                  .select("complaint_id, product_id, claimed_price, app_price_at_time, ai_note, status, created_at")
+                  .eq("store_id", store_id).order("created_at", desc=True).limit(100).execute().data)
+    names = {}
+    product_ids = sorted({c["product_id"] for c in complaints if c["product_id"]})
+    if product_ids:
+        rows = db.table("products").select("product_id, name_raw").in_("product_id", product_ids).execute().data
+        names = {row["product_id"]: row["name_raw"] for row in rows}
+    for complaint in complaints:
+        complaint["product_name"] = names.get(complaint["product_id"])
+    penalties = (db.table("penalties").select("penalty_id, complaint_id, type, fine_amount, applied_at")
+                 .eq("store_id", store_id).order("applied_at", desc=True).execute().data)
+    stats = (db.table("store_complaint_stats").select("approved_last_90_days")
+             .eq("store_id", store_id).execute().data)
+    return {
+        "store": {key: store[key] for key in ("store_id", "name", "status", "suspended_until",
+                                              "wallet_balance", "is_visible")},
+        "approved_last_90_days": stats[0]["approved_last_90_days"] if stats else 0,
+        "complaints": complaints,
+        "penalties": penalties,
+    }
+
+
 @router.post("", status_code=201)
 def create_store(body: StoreIn, user: dict = Depends(require_role("shopkeeper")), db=Depends(get_db)):
     """Create a store owned by the logged-in shopkeeper."""

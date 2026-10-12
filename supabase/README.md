@@ -3,7 +3,7 @@
 | File | What it does |
 |---|---|
 | `schema.sql` | Extensions, the 11 tables with all constraints, indexes, the `store_complaint_stats` view, row-level security |
-| `functions.sql` | Triggers, helper functions, `get_stores`, `search_nearby`, `compare_basket`, `nearest_available_partner`, `place_order`, `assign_partner`, `set_order_status`, `resolve_complaint`, `apply_penalty`, order notification trigger |
+| `functions.sql` | Triggers, helper functions, `get_stores`, `search_nearby`, `compare_basket`, `nearest_available_partner`, `place_order`, `assign_partner`, `set_order_status`, `resolve_complaint`, `apply_penalty`, `reinstate_store`, order notification trigger |
 | `seed.sql` | 10 shops around VIT Chennai, 17–20 products each, 3 delivery partners |
 
 ## Run order

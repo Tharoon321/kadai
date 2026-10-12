@@ -9,7 +9,10 @@ export function AuthProvider({ children }) {
   const [session, setSession] = useState(null)
   const [profile, setProfile] = useState(null)
   const [sessionReady, setSessionReady] = useState(!supabase)
-  const [profileReady, setProfileReady] = useState(true)
+  // The user id whose profile load has finished (even if it failed).
+  // Comparing it with the current user avoids a moment where the session
+  // is new but the old (or no) profile is still showing.
+  const [profileLoadedFor, setProfileLoadedFor] = useState(null)
 
   useEffect(() => {
     if (!supabase) return
@@ -28,27 +31,28 @@ export function AuthProvider({ children }) {
       return
     }
     let cancelled = false
-    setProfileReady(false)
     getMe()
       .then((me) => !cancelled && setProfile(me))
       .catch(() => !cancelled && setProfile(null))
-      .finally(() => !cancelled && setProfileReady(true))
+      .finally(() => !cancelled && setProfileLoadedFor(userId))
     return () => {
       cancelled = true
     }
   }, [userId])
+  const profileReady = !userId || profileLoadedFor === userId
 
   async function signIn(email, password) {
     const { error } = await supabase.auth.signInWithPassword({ email, password })
     if (error) throw error
   }
 
+  // role: customer | shopkeeper | delivery. Admin can't be chosen; the database ignores it.
   // Returns { needsConfirmation } when Supabase wants the email confirmed first.
-  async function signUp({ fullName, phone, email, password }) {
+  async function signUp({ fullName, phone, email, password, role = 'customer' }) {
     const { data, error } = await supabase.auth.signUp({
       email,
       password,
-      options: { data: { full_name: fullName, phone: phone || null, role: 'customer' } },
+      options: { data: { full_name: fullName, phone: phone || null, role } },
     })
     if (error) throw error
     return { needsConfirmation: !data.session }
@@ -71,3 +75,8 @@ export function AuthProvider({ children }) {
 }
 
 export const useAuth = () => useContext(AuthContext)
+
+// Where each role lands after logging in.
+export const ROLE_HOME = { customer: '/', shopkeeper: '/shop', admin: '/admin', delivery: '/delivery' }
+export const ROLE_NAMES = { customer: 'customer', shopkeeper: 'shopkeeper', admin: 'admin', delivery: 'delivery partner' }
+export const homeFor = (role) => ROLE_HOME[role] || '/'

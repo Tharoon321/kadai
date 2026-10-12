@@ -753,6 +753,37 @@ $$;
 
 
 -- =====================================================================
+-- reinstate_store: an admin makes a warned, suspended or blocked store
+-- active again and the owner is told. One transaction.
+-- =====================================================================
+create or replace function reinstate_store(p_store_id bigint)
+returns void
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_store stores%rowtype;
+begin
+  select * into v_store from stores where store_id = p_store_id for update;
+  if not found then
+    raise exception 'store % does not exist', p_store_id;
+  end if;
+  if v_store.status = 'active' then
+    raise exception 'store % is already active', p_store_id;
+  end if;
+
+  update stores set status = 'active', suspended_until = null where store_id = p_store_id;
+
+  if v_store.owner_id is not null then
+    insert into notifications (user_id, type, message)
+    values (v_store.owner_id, 'penalty',
+            format('%s is active on Kadai again and shows in search.', v_store.name));
+  end if;
+end;
+$$;
+
+
+-- =====================================================================
 -- apply_penalty: one transaction that
 --   1. records the penalty,
 --   2. changes the store's status (warned / suspended / blocked),

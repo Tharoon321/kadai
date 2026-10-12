@@ -154,9 +154,10 @@ def apply_penalty(body: PenaltyIn, admin: dict = Depends(ADMIN), db=Depends(get_
 
 
 @router.get("/stores")
-def store_overview(db=Depends(get_db)):
-    """Every store with status, wallet, complaint count and suggested penalty. Most complaints first."""
-    stores = fetch_stores(db)
+def store_overview(status: Literal["active", "warned", "suspended", "blocked", "all"] = "all",
+                   db=Depends(get_db)):
+    """Stores with status, wallet, complaint count and suggested penalty. Most complaints first."""
+    stores = [s for s in fetch_stores(db) if status == "all" or s["status"] == status]
     counts = _complaint_counts(db, [s["store_id"] for s in stores])
     rows = [{**{key: s[key] for key in ("store_id", "name", "status", "suspended_until", "wallet_balance",
                                          "is_visible")},
@@ -164,3 +165,11 @@ def store_overview(db=Depends(get_db)):
              "suggested_penalty": suggested_penalty(counts.get(s["store_id"], 0))}
             for s in stores]
     return sorted(rows, key=lambda r: (-r["approved_last_90_days"], r["store_id"]))
+
+
+@router.post("/stores/{store_id}/reinstate")
+def reinstate_store(store_id: int, db=Depends(get_db)):
+    """Make a warned, suspended or blocked store active again (the unblock button)."""
+    db.rpc("reinstate_store", {"p_store_id": store_id}).execute()
+    store = fetch_stores(db, store_id=store_id)[0]
+    return {key: store[key] for key in ("store_id", "name", "status", "suspended_until", "wallet_balance")}

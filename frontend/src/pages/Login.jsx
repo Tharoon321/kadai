@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import StatusMessage from '../components/StatusMessage'
-import { useAuth } from '../context/AuthContext'
+import { homeFor, useAuth } from '../context/AuthContext'
 
 // Only allow going back to a page on this site after login.
-export const safeNext = (value) => (value && value.startsWith('/') && !value.startsWith('//') ? value : '/')
+export const safeNext = (value) => (value && value.startsWith('/') && !value.startsWith('//') ? value : null)
 
 function friendly(error) {
   const text = error?.message || ''
@@ -14,16 +14,19 @@ function friendly(error) {
 }
 
 export default function Login() {
-  const { configured, session, signIn } = useAuth()
+  const { configured, ready, session, profile, signIn } = useAuth()
   const [params] = useSearchParams()
   const next = safeNext(params.get('next'))
-  const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  if (session) return <Navigate to={next} replace />
+  // Logged in: go where they were heading, or to their role's home page.
+  if (session) {
+    if (!ready) return <div className="page narrow"><StatusMessage type="loading" title="Logging you in…" /></div>
+    return <Navigate to={next || homeFor(profile?.role)} replace />
+  }
 
   async function submit(event) {
     event.preventDefault()
@@ -31,7 +34,6 @@ export default function Login() {
     setError('')
     try {
       await signIn(email.trim(), password)
-      navigate(next, { replace: true })
     } catch (err) {
       setError(friendly(err))
       setBusy(false)
@@ -58,7 +60,7 @@ export default function Login() {
           {error && <StatusMessage type="error">{error}</StatusMessage>}
           <button type="submit" className="button primary wide" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>
           <p className="muted small">
-            New to Kadai? <Link to={`/signup?next=${encodeURIComponent(next)}`}>Create an account</Link>
+            New to Kadai? <Link to={next ? `/signup?next=${encodeURIComponent(next)}` : '/signup'}>Create an account</Link>
           </p>
         </form>
       )}

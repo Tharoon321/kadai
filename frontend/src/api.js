@@ -106,3 +106,39 @@ export const fileComplaint = ({ productId, claimedPrice, photoUrl }) =>
   })
 
 export const myComplaints = () => request('/complaints/mine')
+
+// ---------- notifications ----------
+export const getNotifications = () => request('/notifications')
+export const markAllNotificationsRead = () => request('/notifications/read-all', { method: 'PUT' })
+
+// ---------- shopkeeper ----------
+// store: { name, phone, address, lat, lng, open_time, close_time }
+export const myStores = () => request('/stores/mine')
+export const createStore = (store) => request('/stores', { method: 'POST', body: store })
+export const updateStore = (storeId, changes) => request(`/stores/${storeId}`, { method: 'PATCH', body: changes })
+export const storeReports = (storeId) => request(`/stores/${storeId}/reports`)
+
+export const parseListing = (text) => request('/products/parse', { method: 'POST', body: { text } })
+// product: { name_raw, unit, price, quantity }
+export const addProduct = (storeId, product) =>
+  request(`/stores/${storeId}/products`, { method: 'POST', body: product })
+export const updateProduct = (productId, changes) =>
+  request(`/products/${productId}`, { method: 'PATCH', body: changes })
+export const deleteProduct = (productId) => request(`/products/${productId}`, { method: 'DELETE' })
+
+export const assignPartner = (orderId) => request(`/orders/${orderId}/assign-partner`, { method: 'POST' })
+
+// ---------- admin ----------
+export const adminComplaints = (status = 'pending') => request('/admin/complaints', { params: { status } })
+export const decideComplaint = (complaintId, status) =>
+  request(`/admin/complaints/${complaintId}`, { method: 'PUT', body: { status } })
+// penalty: { complaint_id?, store_id?, type, fine_amount?, suspend_days? }
+export const applyPenalty = (penalty) => request('/admin/penalties', { method: 'POST', body: penalty })
+export const adminStores = (status = 'all') => request('/admin/stores', { params: { status } })
+export const reinstateStore = (storeId) => request(`/admin/stores/${storeId}/reinstate`, { method: 'POST' })
+
+// ---------- delivery partner ----------
+export const deliveryMe = () => request('/delivery/me')
+export const updateDeliveryMe = ({ isAvailable, lat, lng }) =>
+  request('/delivery/me', { method: 'PUT', body: { is_available: isAvailable, lat, lng } })
+export const deliveryJobs = () => request('/delivery/jobs')

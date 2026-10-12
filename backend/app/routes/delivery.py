@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.auth import require_role
 from app.db import get_db
 from app.routes.stores import fetch_stores, to_wkt
+from app.services.orders import allowed_changes
 
 router = APIRouter(prefix="/delivery", tags=["delivery"])
 
@@ -33,6 +34,17 @@ def update_me(body: PartnerUpdate, user: dict = Depends(require_role("delivery")
     return {"partner_id": user["user_id"], "is_available": rows[0]["is_available"]}
 
 
+@router.get("/me")
+def get_me(user: dict = Depends(require_role("delivery")), db=Depends(get_db)):
+    """Whether this partner is on duty and has shared a location."""
+    rows = (db.table("delivery_partners").select("is_available, location")
+            .eq("partner_id", user["user_id"]).execute().data)
+    if not rows:
+        raise HTTPException(404, "No delivery partner record for this account")
+    return {"partner_id": user["user_id"], "is_available": rows[0]["is_available"],
+            "has_location": rows[0]["location"] is not None}
+
+
 @router.get("/jobs")
 def my_jobs(user: dict = Depends(require_role("delivery")), db=Depends(get_db)):
     """This partner's deliveries, newest first, with the shop to collect from and the customer."""
@@ -51,5 +63,6 @@ def my_jobs(user: dict = Depends(require_role("delivery")), db=Depends(get_db)):
         customer = (db.table("profiles").select("full_name, phone")
                     .eq("user_id", order["customer_id"]).execute().data)
         job.update(order_status=order["status"], total_amount=order["total_amount"],
-                   store=stores[store_id], customer=customer[0] if customer else None)
+                   store=stores[store_id], customer=customer[0] if customer else None,
+                   allowed_changes=allowed_changes("app_delivery", order["status"], "delivery"))
     return jobs
