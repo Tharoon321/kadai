@@ -16,15 +16,21 @@ class FakeResult:
 
 
 class FakeDB:
-    """Answers search_nearby RPCs from a dict of query -> rows, and records calls."""
+    """Answers search_nearby from a dict of query -> rows, other RPCs from `rpc_rows`.
 
-    def __init__(self, rows_by_query: dict):
+    Records every call.
+    """
+
+    def __init__(self, rows_by_query: dict, rpc_rows: dict | None = None):
         self.rows_by_query = rows_by_query
+        self.rpc_rows = rpc_rows or {}
         self.rpc_calls = []
 
     def rpc(self, name, params):
         self.rpc_calls.append((name, params))
-        return FakeResult(self.rows_by_query.get(params["p_query"], []))
+        if name == "search_nearby":
+            return FakeResult(self.rows_by_query.get(params["p_query"], []))
+        return FakeResult(self.rpc_rows.get(name, []))
 
 
 TOMATO_ROW = {"product_name": "Thakkali (Tomato)", "store_name": "Pasumai Vegetables", "price": 30}
@@ -78,6 +84,49 @@ def test_search_retries_with_raw_text(client, monkeypatch):
 def test_search_rejects_bad_input(client, params):
     use_db(FakeDB({}))
     assert client.get("/search", params=params).status_code == 422
+
+
+def test_basket_compare_ranks_and_explains(client, monkeypatch):
+    from app.routes import basket as basket_route
+    monkeypatch.setattr(basket_route, "normalize_query", lambda name: name.lower())
+    rows = [
+        {"store_id": 4, "store_name": "Uzhavan Fresh Vegetables", "distance_km": 1.93, "is_open": True,
+         "items_found": 1, "items_missing": ["eggs"], "basket_total": 56,
+         "matched_items": [{"item": "tomato", "product_id": 60, "qty": 2, "unit_price": 28}]},
+        {"store_id": 2, "store_name": "Sri Lakshmi Provision Store", "distance_km": 2.39, "is_open": True,
+         "items_found": 2, "items_missing": [], "basket_total": 140,
+         "matched_items": [{"item": "tomato", "product_id": 39, "qty": 2, "unit_price": 34},
+                           {"item": "eggs", "product_id": 30, "qty": 1, "unit_price": 72}]},
+    ]
+    db = use_db(FakeDB({}, {"compare_basket": rows}))
+
+    body = client.post("/basket/compare", json={
+        "items": [{"product_name": "Tomato", "qty": 2}, {"product_name": "Eggs"}],
+        "lat": 12.84, "lng": 80.15}).json()
+
+    assert db.rpc_calls[0][1]["p_items"] == ["tomato", "eggs"]
+    assert db.rpc_calls[0][1]["p_qty"] == [2, 1]
+    assert body["best_store_id"] == 2  # the only shop with both items
+    assert [s["store_id"] for s in body["stores"]] == [2, 4]
+    assert body["stores"][0]["basket_total"] == 140.0
+    assert body["stores"][1]["items_missing"] == ["eggs"]
+    # no OpenRouter key in tests, so this is the plain-Python explanation
+    assert body["explanation"] == ("Sri Lakshmi Provision Store has all 2 items for Rs 140.00, "
+                                   "2.4 km away. No other nearby shop has every item.")
+
+
+def test_basket_compare_rejects_empty_basket(client):
+    use_db(FakeDB({}))
+    response = client.post("/basket/compare", json={"items": [], "lat": 12.84, "lng": 80.15})
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("method, path", [
+    ("POST", "/orders"), ("GET", "/orders/mine"), ("PUT", "/orders/1/status"), ("PUT", "/delivery/me"),
+])
+def test_order_and_delivery_routes_need_login(client, method, path):
+    use_db(FakeDB({}))
+    assert client.request(method, path, json={}).status_code == 401
 
 
 def test_creating_a_store_needs_login(client):

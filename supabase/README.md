@@ -3,7 +3,7 @@
 | File | What it does |
 |---|---|
 | `schema.sql` | Extensions, the 11 tables with all constraints, indexes, the `store_complaint_stats` view, row-level security |
-| `functions.sql` | Triggers, helper functions, `get_stores`, `search_nearby`, `compare_basket`, `nearest_available_partner`, `place_order` |
+| `functions.sql` | Triggers, helper functions, `get_stores`, `search_nearby`, `compare_basket`, `nearest_available_partner`, `place_order`, `assign_partner`, `set_order_status` |
 | `seed.sql` | 10 shops around VIT Chennai, 17–20 products each, 3 delivery partners |
 
 ## Run order
@@ -30,7 +30,7 @@ Then run the test queries at the bottom of this page.
 | Partial unique index | `deliveries_one_active_per_partner`: one active delivery per partner |
 | Triggers | `products_set_updated_at`, `products_log_price_change`, `on_auth_user_created`, four role-check triggers using `require_role` |
 | SQL functions | `search_nearby`, `compare_basket`, `nearest_available_partner` |
-| Transaction | `place_order`: order + order_items + stock update, all or nothing, with row locks |
+| Transactions | `place_order`: order + order_items + stock update (+ partner for app delivery), all or nothing, with row locks. `assign_partner`: locks the partner with `FOR UPDATE SKIP LOCKED` so two orders can't get the same one. `set_order_status`: status + stock return on cancel + delivery row + partner freed, together |
 | View | `store_complaint_stats` |
 | Security | Row-level security on every table; only the backend's service key can read or write |
 
@@ -222,6 +222,40 @@ select count(*) from orders;
 select quantity from products p join stores s using (store_id)
 where s.name = 'Annai Kirana Stores' and p.name_normalized = 'sugar';
 ```
+
+### App delivery: partner assigned, busy, then freed
+
+Annai must be open. Selvi is the nearest free partner to Annai.
+
+```sql
+-- place an app-delivery order; it gets a partner in the same transaction
+select place_order(
+  'a0000000-0000-4000-8000-000000000001',
+  (select store_id from stores where name = 'Annai Kirana Stores'),
+  'app_delivery',
+  array[(select p.product_id from products p join stores s using (store_id)
+         where s.name = 'Annai Kirana Stores' and p.name_normalized = 'salt')],
+  array[1]);
+
+-- Selvi is now assigned and no longer available
+select d.order_id, d.status, pr.full_name, dp.is_available
+from deliveries d
+join delivery_partners dp on dp.partner_id = d.partner_id
+join profiles pr on pr.user_id = d.partner_id
+order by d.order_id desc limit 1;
+```
+
+Walk the order to delivered. Put the new order_id in place of `ORDER_ID`, and run one line at a time:
+
+```sql
+select set_order_status(ORDER_ID, 'placed', 'confirmed');
+select set_order_status(ORDER_ID, 'confirmed', 'packed');
+select set_order_status(ORDER_ID, 'packed', 'picked_up');
+select set_order_status(ORDER_ID, 'picked_up', 'out_for_delivery');
+select set_order_status(ORDER_ID, 'out_for_delivery', 'delivered');
+```
+
+Run the deliveries query again: status `delivered` and Selvi's `is_available` is `true` again. Running any line a second time fails with "order ... is no longer ...".
 
 ### Price history trigger
 

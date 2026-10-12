@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.responses import JSONResponse  # noqa: E402
 from postgrest.exceptions import APIError  # noqa: E402
 
-from app.routes import products, search, stores  # noqa: E402
+from app.routes import basket, delivery, orders, products, search, stores  # noqa: E402
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("kadai")
@@ -27,6 +27,9 @@ app.add_middleware(
 app.include_router(search.router)
 app.include_router(stores.router)
 app.include_router(products.router)
+app.include_router(basket.router)
+app.include_router(orders.router)
+app.include_router(delivery.router)
 
 
 @app.exception_handler(APIError)

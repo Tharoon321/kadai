@@ -11,11 +11,41 @@ def money(value) -> Decimal:
 
 
 def rank_stores(stores: list[dict]) -> list[dict]:
-    """Most items found first, then cheapest, then nearest."""
+    """Most items found first (so complete baskets first), then cheapest, then nearest."""
     return sorted(
         stores,
         key=lambda s: (-s["items_found"], money(s["basket_total"]), Decimal(str(s["distance_km"]))),
     )
+
+
+def line_total(unit_price, qty: int) -> Decimal:
+    """Price of one basket line: unit price times quantity."""
+    return money(unit_price) * qty
+
+
+def store_summary(row: dict) -> dict:
+    """One compare_basket row with every line total and the basket total worked out in Python."""
+    lines = [
+        {**item, "unit_price": money(item["unit_price"]), "line_total": line_total(item["unit_price"], item["qty"])}
+        for item in (row.get("matched_items") or [])
+    ]
+    missing = list(row.get("items_missing") or [])
+    return {
+        "store_id": row["store_id"],
+        "store_name": row["store_name"],
+        "distance_km": row["distance_km"],
+        "is_open": row["is_open"],
+        "items_found": len(lines),
+        "items_missing": missing,
+        "complete": not missing,
+        "basket_total": sum((line["line_total"] for line in lines), Decimal("0.00")),
+        "matched_items": lines,
+    }
+
+
+def compare_stores(rows: list[dict]) -> list[dict]:
+    """compare_basket rows -> store summaries, best first."""
+    return rank_stores([store_summary(row) for row in rows])
 
 
 def best_store_facts(stores: list[dict]) -> dict | None:

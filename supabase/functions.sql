@@ -440,7 +440,8 @@ $$;
 -- =====================================================================
 -- place_order: places an order as ONE transaction.
 -- Checks the store and stock, locks the product rows, then writes orders
--- and order_items and reduces stock. If any step fails, the whole call is
+-- and order_items, reduces stock and, for app delivery, assigns the
+-- nearest free partner (assign_partner). If any step fails, the whole call is
 -- rolled back, so stock and orders never disagree.
 -- Returns the new order_id.
 -- =====================================================================
@@ -527,6 +528,145 @@ begin
   from unnest(p_product_ids, p_qty) as w(product_id, qty)
   where p.product_id = w.product_id;
 
+  -- 6. app delivery: give it to the nearest free partner, in the same transaction
+  if p_delivery_mode = 'app_delivery' then
+    perform assign_partner(v_order_id);
+  end if;
+
   return v_order_id;
+end;
+$$;
+
+
+-- =====================================================================
+-- assign_partner: gives an app-delivery order to the nearest free
+-- partner, creates its deliveries row and marks the partner busy.
+-- Returns the partner's id, or null if nobody is free (the deliveries
+-- row then stays 'unassigned' and the shop can call this again).
+--
+-- The partner search is written out here instead of calling
+-- nearest_available_partner because it must lock the partner row
+-- (FOR UPDATE SKIP LOCKED): two orders placed at the same moment can
+-- then never get the same partner.
+-- =====================================================================
+create or replace function assign_partner(
+  p_order_id  bigint,
+  p_radius_km double precision default 5
+)
+returns uuid
+language plpgsql
+set search_path = public, extensions
+as $$
+declare
+  v_order   orders%rowtype;
+  v_partner uuid;
+begin
+  select * into v_order from orders where order_id = p_order_id for update;
+  if not found then
+    raise exception 'order % does not exist', p_order_id;
+  end if;
+  if v_order.delivery_mode <> 'app_delivery' then
+    raise exception 'order % is not an app delivery order', p_order_id;
+  end if;
+  if v_order.status in ('delivered', 'cancelled') then
+    raise exception 'order % is already %', p_order_id, v_order.status;
+  end if;
+
+  insert into deliveries (order_id) values (p_order_id)
+  on conflict (order_id) do nothing;
+
+  -- already has a partner: nothing to do
+  select d.partner_id into v_partner from deliveries d where d.order_id = p_order_id;
+  if v_partner is not null then
+    return v_partner;
+  end if;
+
+  select dp.partner_id into v_partner
+  from delivery_partners dp
+  join stores s on s.store_id = v_order.store_id
+  where dp.is_available
+    and st_dwithin(dp.location, s.location, p_radius_km * 1000)
+    and not exists (
+      select 1 from deliveries d
+      where d.partner_id = dp.partner_id
+        and d.status in ('assigned', 'picked_up'))
+  order by dp.location <-> s.location
+  limit 1
+  for update of dp skip locked;
+
+  if v_partner is null then
+    return null;
+  end if;
+
+  update deliveries
+  set partner_id = v_partner, status = 'assigned', assigned_at = now()
+  where order_id = p_order_id;
+
+  update delivery_partners set is_available = false where partner_id = v_partner;
+  return v_partner;
+end;
+$$;
+
+
+-- =====================================================================
+-- set_order_status: changes an order's status as ONE transaction and
+-- keeps the related rows in step:
+--   cancelled  -> stock goes back to the shelf; an app delivery is
+--                 cancelled and its partner freed
+--   picked_up  -> (app delivery) the delivery records the pickup time
+--   delivered  -> (app delivery) the delivery is closed and the partner
+--                 is free again
+-- p_from is the status the caller saw. If the order changed since then,
+-- nothing is written, so two people can't both move the same order.
+-- Which changes are allowed, and by whom, is checked in the backend
+-- (app/services/orders.py) before this is called.
+-- =====================================================================
+create or replace function set_order_status(
+  p_order_id bigint,
+  p_from     text,
+  p_to       text
+)
+returns void
+language plpgsql
+set search_path = public, extensions
+as $$
+declare
+  v_mode    text;
+  v_partner uuid;
+begin
+  update orders set status = p_to
+  where order_id = p_order_id and status = p_from
+  returning delivery_mode into v_mode;
+
+  if not found then
+    raise exception 'order % is no longer %, reload and try again', p_order_id, p_from;
+  end if;
+
+  if p_to = 'cancelled' then
+    update products p
+    set quantity = p.quantity + oi.qty
+    from order_items oi
+    where oi.order_id = p_order_id and p.product_id = oi.product_id;
+  end if;
+
+  if v_mode <> 'app_delivery' then
+    return;
+  end if;
+
+  select d.partner_id into v_partner from deliveries d where d.order_id = p_order_id;
+
+  if p_to = 'picked_up' then
+    update deliveries set status = 'picked_up', picked_up_at = now()
+    where order_id = p_order_id;
+  elsif p_to = 'delivered' then
+    update deliveries set status = 'delivered', delivered_at = now()
+    where order_id = p_order_id;
+    update delivery_partners set is_available = true where partner_id = v_partner;
+  elsif p_to = 'cancelled' then
+    update deliveries set status = 'cancelled' where order_id = p_order_id;
+    if v_partner is not null then
+      update delivery_partners set is_available = true where partner_id = v_partner;
+    end if;
+  end if;
 end;
 $$;

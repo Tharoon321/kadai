@@ -22,6 +22,12 @@ class FakeLLMResponse:
         return {"choices": [{"message": {"content": self.content}}]}
 
 
+@pytest.fixture(autouse=True)
+def no_real_openrouter(monkeypatch):
+    """Even if backend/.env has a real key, tests never call OpenRouter."""
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+
 @pytest.fixture
 def llm(monkeypatch):
     """Fake OpenRouter. Set llm["reply"], llm["status"] or llm["error"] in a test.
