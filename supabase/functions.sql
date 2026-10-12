@@ -603,6 +603,9 @@ begin
   where order_id = p_order_id;
 
   update delivery_partners set is_available = false where partner_id = v_partner;
+
+  insert into notifications (user_id, type, message)
+  values (v_partner, 'delivery', format('New delivery job: order #%s. Collect it from the shop.', p_order_id));
   return v_partner;
 end;
 $$;
@@ -668,5 +671,186 @@ begin
       update delivery_partners set is_available = true where partner_id = v_partner;
     end if;
   end if;
+end;
+$$;
+
+
+-- =====================================================================
+-- Order notifications (trigger): the shop owner hears about new orders,
+-- the customer hears about every status change.
+-- =====================================================================
+create or replace function notify_order_change()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_store stores%rowtype;
+begin
+  select * into v_store from stores where store_id = new.store_id;
+
+  if tg_op = 'INSERT' then
+    if v_store.owner_id is not null then
+      insert into notifications (user_id, type, message)
+      values (v_store.owner_id, 'order',
+              format('New %s order #%s for Rs %s.',
+                     replace(new.delivery_mode, '_', ' '), new.order_id, new.total_amount));
+    end if;
+  elsif new.status is distinct from old.status then
+    insert into notifications (user_id, type, message)
+    values (new.customer_id, 'order',
+            format('Your order #%s from %s is now %s.',
+                   new.order_id, v_store.name, replace(new.status, '_', ' ')));
+  end if;
+  return null;  -- AFTER trigger: the return value is ignored
+end;
+$$;
+
+create or replace trigger orders_notify
+  after insert or update of status on orders
+  for each row execute function notify_order_change();
+
+
+-- =====================================================================
+-- resolve_complaint: an admin approves or dismisses a pending complaint,
+-- and the customer is told. One transaction. A complaint is decided once.
+-- =====================================================================
+create or replace function resolve_complaint(
+  p_complaint_id bigint,
+  p_admin_id     uuid,
+  p_status       text
+)
+returns void
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_customer uuid;
+  v_store    text;
+begin
+  if p_status is null or p_status not in ('approved', 'dismissed') then
+    raise exception 'status must be approved or dismissed, got %', p_status;
+  end if;
+
+  update complaints c
+  set status = p_status, resolved_by = p_admin_id, resolved_at = now()
+  where c.complaint_id = p_complaint_id and c.status = 'pending'
+  returning c.customer_id, (select s.name from stores s where s.store_id = c.store_id)
+  into v_customer, v_store;
+
+  if not found then
+    raise exception 'complaint % is not pending (already decided, or does not exist)', p_complaint_id;
+  end if;
+
+  insert into notifications (user_id, type, message)
+  values (v_customer, 'complaint',
+          case p_status
+            when 'approved' then format('Your wrong-price report about %s was upheld. Thank you for reporting it.', v_store)
+            else format('Your wrong-price report about %s was reviewed and dismissed.', v_store)
+          end);
+end;
+$$;
+
+
+-- =====================================================================
+-- apply_penalty: one transaction that
+--   1. records the penalty,
+--   2. changes the store's status (warned / suspended / blocked),
+--   3. takes a fine out of wallet_balance (it may go below 0),
+--   4. notifies the shop owner.
+-- A penalty never makes a store's status milder: a warning to a
+-- blocked store leaves it blocked. A suspension that has already ended
+-- counts as 'warned'. Returns the new penalty_id.
+-- The suggested tier is worked out in the backend
+-- (app/services/penalties.py); the admin may override it.
+-- =====================================================================
+create or replace function apply_penalty(
+  p_store_id     bigint,
+  p_complaint_id bigint,
+  p_type         text,
+  p_admin_id     uuid,
+  p_fine_amount  numeric default null,
+  p_suspend_days integer default 7
+)
+returns bigint
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_store      stores%rowtype;
+  v_status     text;
+  v_until      timestamptz;
+  v_fine       numeric := case when p_type = 'fine' then p_fine_amount end;
+  v_penalty_id bigint;
+  v_message    text;
+begin
+  if p_type is null or p_type not in ('warning', 'fine', 'suspend', 'block') then
+    raise exception 'penalty type must be warning, fine, suspend or block, got %', p_type;
+  end if;
+  if p_type = 'suspend' and (p_suspend_days is null or p_suspend_days not between 1 and 90) then
+    raise exception 'suspension must be 1 to 90 days, got %', p_suspend_days;
+  end if;
+
+  -- lock the store so two admins can't penalise it at the same moment
+  select * into v_store from stores where store_id = p_store_id for update;
+  if not found then
+    raise exception 'store % does not exist', p_store_id;
+  end if;
+
+  if p_complaint_id is not null and not exists (
+       select 1 from complaints
+       where complaint_id = p_complaint_id and store_id = p_store_id and status = 'approved') then
+    raise exception 'complaint % is not an approved complaint about store %', p_complaint_id, p_store_id;
+  end if;
+
+  -- the CHECK on penalties rejects a fine without an amount
+  insert into penalties (store_id, complaint_id, type, fine_amount, applied_by)
+  values (p_store_id, p_complaint_id, p_type, v_fine, p_admin_id)
+  returning penalty_id into v_penalty_id;
+
+  -- current status, treating an ended suspension as 'warned'
+  v_status := v_store.status;
+  v_until  := v_store.suspended_until;
+  if v_status = 'suspended' and v_until <= now() then
+    v_status := 'warned';
+    v_until  := null;
+  end if;
+
+  if p_type = 'block' then
+    v_status := 'blocked';
+    v_until  := null;
+  elsif p_type = 'suspend' then
+    if v_status <> 'blocked' then
+      v_status := 'suspended';
+      v_until  := greatest(coalesce(v_until, now()), now() + make_interval(days => p_suspend_days));
+    end if;
+  elsif v_status = 'active' then  -- warning or fine
+    v_status := 'warned';
+  end if;
+
+  update stores
+  set status          = v_status,
+      suspended_until = v_until,
+      wallet_balance  = wallet_balance - coalesce(v_fine, 0)
+  where store_id = p_store_id;
+
+  if v_store.owner_id is not null then
+    v_message := case p_type
+      when 'warning' then format('Warning for %s: a wrong-price complaint was upheld. '
+                                 'More complaints lead to fines and suspension.', v_store.name)
+      when 'fine'    then format('Rs %s was taken from the %s wallet for a wrong-price complaint. '
+                                 'New balance: Rs %s.', v_fine, v_store.name, v_store.wallet_balance - v_fine)
+      when 'suspend' then format('%s is suspended until %s and hidden from search.', v_store.name,
+                                 to_char(v_until at time zone 'Asia/Kolkata', 'DD Mon YYYY HH12:MI AM'))
+      else                format('%s has been blocked on Kadai.', v_store.name)
+    end;
+    if p_type = 'suspend' and v_status = 'blocked' then
+      v_message := format('%s is already blocked; the suspension was recorded.', v_store.name);
+    end if;
+    insert into notifications (user_id, type, message)
+    values (v_store.owner_id, 'penalty', v_message);
+  end if;
+
+  return v_penalty_id;
 end;
 $$;

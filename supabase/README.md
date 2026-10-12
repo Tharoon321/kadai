@@ -3,7 +3,7 @@
 | File | What it does |
 |---|---|
 | `schema.sql` | Extensions, the 11 tables with all constraints, indexes, the `store_complaint_stats` view, row-level security |
-| `functions.sql` | Triggers, helper functions, `get_stores`, `search_nearby`, `compare_basket`, `nearest_available_partner`, `place_order`, `assign_partner`, `set_order_status` |
+| `functions.sql` | Triggers, helper functions, `get_stores`, `search_nearby`, `compare_basket`, `nearest_available_partner`, `place_order`, `assign_partner`, `set_order_status`, `resolve_complaint`, `apply_penalty`, order notification trigger |
 | `seed.sql` | 10 shops around VIT Chennai, 17–20 products each, 3 delivery partners |
 
 ## Run order
@@ -28,9 +28,9 @@ Then run the test queries at the bottom of this page.
 | GIST indexes | `stores_location_idx`, `delivery_partners_location_idx` |
 | pg_trgm GIN index | `products_name_trgm_idx` on `products.name_normalized` |
 | Partial unique index | `deliveries_one_active_per_partner`: one active delivery per partner |
-| Triggers | `products_set_updated_at`, `products_log_price_change`, `on_auth_user_created`, four role-check triggers using `require_role` |
+| Triggers | `products_set_updated_at`, `products_log_price_change`, `on_auth_user_created`, `orders_notify`, four role-check triggers using `require_role` |
 | SQL functions | `search_nearby`, `compare_basket`, `nearest_available_partner` |
-| Transactions | `place_order`: order + order_items + stock update (+ partner for app delivery), all or nothing, with row locks. `assign_partner`: locks the partner with `FOR UPDATE SKIP LOCKED` so two orders can't get the same one. `set_order_status`: status + stock return on cancel + delivery row + partner freed, together |
+| Transactions | `place_order`: order + order_items + stock update (+ partner for app delivery), all or nothing, with row locks. `assign_partner`: locks the partner with `FOR UPDATE SKIP LOCKED` so two orders can't get the same one. `set_order_status`: status + stock return on cancel + delivery row + partner freed, together. `apply_penalty`: penalty row + store status + wallet fine + owner notification, together, with the store row locked |
 | View | `store_complaint_stats` |
 | Security | Row-level security on every table; only the backend's service key can read or write |
 
@@ -276,3 +276,48 @@ select * from store_complaint_stats order by store_id;
 ```
 
 Expect 10 rows, all with `approved_last_90_days` = 0. There are no complaints yet.
+
+### Complaints and penalties
+
+Needs an admin account. Create one in **Authentication → Users**, then:
+
+```sql
+update profiles set role = 'admin', full_name = 'Kadai Admin'
+where user_id = (select id from auth.users where email = 'admin@kadai.test');
+```
+
+Add two complaints about Pasumai's tomatoes, approve one and dismiss the other. A seeded partner stands in as the customer.
+
+```sql
+insert into complaints (customer_id, store_id, product_id, claimed_price, app_price_at_time, ai_note)
+select 'a0000000-0000-4000-8000-000000000001', p.store_id, p.product_id, 36, p.price, 'test'
+from products p join stores s using (store_id)
+where s.name = 'Pasumai Vegetables' and p.name_normalized = 'tomato';
+-- run the insert above twice, then:
+
+select resolve_complaint(min(complaint_id), (select id from auth.users where email = 'admin@kadai.test'), 'approved') from complaints;
+select resolve_complaint(max(complaint_id), (select id from auth.users where email = 'admin@kadai.test'), 'dismissed') from complaints;
+select * from store_complaint_stats where store_name = 'Pasumai Vegetables';  -- approved_last_90_days = 1
+```
+
+Fine the store Rs 500 for the approved complaint. The penalty, the store status and the wallet change together:
+
+```sql
+select apply_penalty(
+  (select store_id from stores where name = 'Pasumai Vegetables'),
+  (select min(complaint_id) from complaints),
+  'fine',
+  (select id from auth.users where email = 'admin@kadai.test'),
+  500);
+
+select name, status, wallet_balance from stores where name = 'Pasumai Vegetables';
+-- status 'warned', wallet_balance 500.00
+```
+
+Running the same `apply_penalty` again fails: one penalty per complaint. Trying to penalise with the dismissed complaint (`max(complaint_id)`) fails too. Customer notifications for both decisions are in `notifications`.
+
+Put the store back afterwards:
+
+```sql
+update stores set status = 'active', wallet_balance = 1000 where name = 'Pasumai Vegetables';
+```

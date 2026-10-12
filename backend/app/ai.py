@@ -12,6 +12,7 @@ from decimal import Decimal
 import httpx
 
 from app.services.basket import best_store_facts, facts_text, fallback_explanation
+from app.services.complaints import fallback_note, note_facts_text, price_gap
 from app.services.text import clean_text, parse_listing, validate_listing
 
 log = logging.getLogger(__name__)
@@ -42,6 +43,12 @@ EXPLAIN_PROMPT = (
     "Write exactly 2 short, friendly sentences telling a shopper why this store is the "
     "best choice for their basket. Use only the facts given. Do not calculate anything "
     "and do not use any number that is not in the facts."
+)
+
+NOTE_PROMPT = (
+    "Write ONE short line (under 20 words) for an admin summarising this wrong-price "
+    "report, e.g. 'Claimed price is 20% higher than listed'. Use only the facts given. "
+    "Do not calculate anything and do not use any number that is not in the facts."
 )
 
 _NAME_RE = re.compile(r"^[a-z0-9 .\-]{1,60}$")
@@ -136,5 +143,20 @@ def explain_basket(result: list[dict]) -> str:
     source = facts_text(facts)
     reply = _chat(EXPLAIN_PROMPT, source, max_tokens=120)
     if reply and len(reply) <= 400 and _numbers_are_from(reply, source):
+        return reply
+    return fallback
+
+
+def complaint_note(product_name: str, claimed, listed) -> str:
+    """One line for the admin, e.g. 'Claimed price is 20% higher than listed'.
+
+    Python works out the difference and percentage; the LLM only words them.
+    Raises ValueError if the two prices are equal.
+    """
+    gap = price_gap(claimed, listed)
+    fallback = fallback_note(product_name, gap)
+    source = note_facts_text(product_name, gap)
+    reply = _chat(NOTE_PROMPT, source, max_tokens=40)
+    if reply and len(reply) <= 160 and "\n" not in reply and _numbers_are_from(reply, source):
         return reply
     return fallback
