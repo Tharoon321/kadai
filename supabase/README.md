@@ -245,17 +245,23 @@ join profiles pr on pr.user_id = d.partner_id
 order by d.order_id desc limit 1;
 ```
 
-Walk the order to delivered. Put the new order_id in place of `ORDER_ID`, and run one line at a time:
+Walk that **same order** to delivered, one step per line. Every line finds the newest app-delivery order by itself, so there's no ID to type. Run the lines one at a time, in this order:
 
 ```sql
-select set_order_status(ORDER_ID, 'placed', 'confirmed');
-select set_order_status(ORDER_ID, 'confirmed', 'packed');
-select set_order_status(ORDER_ID, 'packed', 'picked_up');
-select set_order_status(ORDER_ID, 'picked_up', 'out_for_delivery');
-select set_order_status(ORDER_ID, 'out_for_delivery', 'delivered');
+select set_order_status((select max(order_id) from orders where delivery_mode = 'app_delivery'), 'placed', 'confirmed');
+select set_order_status((select max(order_id) from orders where delivery_mode = 'app_delivery'), 'confirmed', 'packed');
+select set_order_status((select max(order_id) from orders where delivery_mode = 'app_delivery'), 'packed', 'picked_up');
+select set_order_status((select max(order_id) from orders where delivery_mode = 'app_delivery'), 'picked_up', 'out_for_delivery');
+select set_order_status((select max(order_id) from orders where delivery_mode = 'app_delivery'), 'out_for_delivery', 'delivered');
 ```
 
-Run the deliveries query again: status `delivered` and Selvi's `is_available` is `true` again. Running any line a second time fails with "order ... is no longer ...".
+Run the deliveries query again: status `delivered` and Selvi's `is_available` is `true` again.
+
+Running a line twice, or out of order, fails on purpose with "order ... is no longer ...". The second argument must be the order's **current** status: the function refuses to move an order that has changed since you looked. To see where every order is:
+
+```sql
+select order_id, delivery_mode, status from orders order by order_id;
+```
 
 ### Price history trigger
 
