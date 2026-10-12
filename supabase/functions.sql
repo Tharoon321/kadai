@@ -1,0 +1,491 @@
+-- =====================================================================
+-- Kadai: functions.sql
+-- Triggers, helper functions, search, basket compare, partner lookup and
+-- the place_order transaction. Run after schema.sql. Safe to run again:
+-- everything uses "create or replace".
+--
+-- Function parameters start with p_ so they never clash with column
+-- names inside the queries.
+-- =====================================================================
+
+set search_path = public, extensions;
+
+
+-- =====================================================================
+-- Triggers
+-- =====================================================================
+
+-- Keeps products.updated_at current on every update.
+create or replace function set_updated_at()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+create or replace trigger products_set_updated_at
+  before update on products
+  for each row execute function set_updated_at();
+
+
+-- Writes a price_history row whenever a product's price changes.
+create or replace function log_price_change()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  insert into price_history (product_id, old_price, new_price)
+  values (new.product_id, old.price, new.price);
+  return null;  -- AFTER trigger: the return value is ignored
+end;
+$$;
+
+create or replace trigger products_log_price_change
+  after update of price on products
+  for each row
+  when (old.price is distinct from new.price)
+  execute function log_price_change();
+
+
+-- Checks that the user in a column has the right role.
+-- Trigger arguments: column name, required role.
+-- Example: a store's owner_id must be a shopkeeper.
+create or replace function require_role()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  v_user uuid;
+begin
+  v_user := (to_jsonb(new) ->> tg_argv[0])::uuid;
+  if v_user is not null and not exists (
+       select 1 from profiles where user_id = v_user and role = tg_argv[1]) then
+    raise exception '%.% must be a user with role %', tg_table_name, tg_argv[0], tg_argv[1];
+  end if;
+  return new;
+end;
+$$;
+
+create or replace trigger stores_owner_must_be_shopkeeper
+  before insert or update of owner_id on stores
+  for each row execute function require_role('owner_id', 'shopkeeper');
+
+create or replace trigger delivery_partners_must_be_delivery
+  before insert or update of partner_id on delivery_partners
+  for each row execute function require_role('partner_id', 'delivery');
+
+create or replace trigger complaints_resolver_must_be_admin
+  before insert or update of resolved_by on complaints
+  for each row execute function require_role('resolved_by', 'admin');
+
+create or replace trigger penalties_applier_must_be_admin
+  before insert or update of applied_by on penalties
+  for each row execute function require_role('applied_by', 'admin');
+
+
+-- Creates a profile when someone signs up through Supabase Auth.
+-- The app sends full_name, phone and role in the signup metadata.
+-- Admin can't be chosen at signup; it is only set by hand in SQL.
+create or replace function handle_new_user()
+returns trigger
+language plpgsql
+security definer  -- runs as the owner, so the Auth service can write to public tables
+set search_path = public
+as $$
+declare
+  v_meta  jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+  v_role  text  := v_meta ->> 'role';
+  v_phone text  := v_meta ->> 'phone';
+begin
+  if v_role is null or v_role not in ('customer', 'shopkeeper', 'delivery') then
+    v_role := 'customer';
+  end if;
+
+  -- a bad or already-used phone number must not block the signup
+  if v_phone !~ '^[0-9]{10}$' or exists (select 1 from profiles where phone = v_phone) then
+    v_phone := null;
+  end if;
+
+  insert into profiles (user_id, full_name, phone, role)
+  values (
+    new.id,
+    coalesce(nullif(trim(v_meta ->> 'full_name'), ''),
+             nullif(split_part(coalesce(new.email, ''), '@', 1), ''),
+             'Kadai user'),
+    v_phone,
+    v_role)
+  on conflict (user_id) do nothing;
+
+  if v_role = 'delivery' then
+    insert into delivery_partners (partner_id) values (new.id)
+    on conflict (partner_id) do nothing;
+  end if;
+
+  return new;
+end;
+$$;
+
+create or replace trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function handle_new_user();
+
+
+-- =====================================================================
+-- Helpers
+-- =====================================================================
+
+-- True if a shop with these hours is open right now, in Chennai time.
+-- Handles shops that close after midnight (e.g. 07:00 to 01:00).
+create or replace function is_open_now(p_open time, p_close time)
+returns boolean
+language sql
+stable
+set search_path = public
+as $$
+  select case
+           when p_open < p_close then now_ist >= p_open and now_ist < p_close
+           else now_ist >= p_open or now_ist < p_close
+         end
+  from (select (now() at time zone 'Asia/Kolkata')::time as now_ist) t;
+$$;
+
+
+-- True if a store may appear in search and take orders.
+-- A suspension ends by itself once suspended_until has passed,
+-- so no scheduled job is needed.
+create or replace function is_store_visible(p_status text, p_suspended_until timestamptz)
+returns boolean
+language sql
+stable
+set search_path = public
+as $$
+  select p_status in ('active', 'warned')
+      or (p_status = 'suspended' and p_suspended_until <= now());
+$$;
+
+
+-- =====================================================================
+-- search_nearby: products matching a search, in visible stores within
+-- the radius. Typos still match through pg_trgm.
+--   p_lat, p_lng  the customer's position (the point is built as lng, lat)
+--   p_sort_by     'distance' (nearest first) or 'price' (cheapest first)
+-- Out-of-stock products are left out. Closed stores are kept, with
+-- is_open = false, so the app can show "Closed now". At most 50 rows.
+-- =====================================================================
+create or replace function search_nearby(
+  p_query     text,
+  p_lat       double precision,
+  p_lng       double precision,
+  p_radius_km double precision default 5,
+  p_sort_by   text default 'distance'
+)
+returns table (
+  product_id   bigint,
+  product_name text,
+  unit         text,
+  price        numeric,
+  quantity     integer,
+  store_id     bigint,
+  store_name   text,
+  store_phone  text,
+  address      text,
+  store_lat    double precision,
+  store_lng    double precision,
+  distance_km  numeric,
+  is_open      boolean,
+  match_score  real
+)
+language plpgsql
+stable
+set search_path = public, extensions
+as $$
+#variable_conflict use_column
+declare
+  v_query text      := lower(trim(p_query));
+  v_here  geography := st_setsrid(st_makepoint(p_lng, p_lat), 4326)::geography;
+begin
+  if v_query is null or v_query = '' then
+    raise exception 'search query is empty';
+  end if;
+  if p_sort_by is null or p_sort_by not in ('distance', 'price') then
+    raise exception 'sort_by must be distance or price, got %', p_sort_by;
+  end if;
+  if p_radius_km is null or p_radius_km <= 0 or p_radius_km > 50 then
+    raise exception 'radius_km must be more than 0 and at most 50, got %', p_radius_km;
+  end if;
+
+  return query
+  select p.product_id,
+         p.name_raw,
+         p.unit,
+         p.price,
+         p.quantity,
+         s.store_id,
+         s.name,
+         s.phone,
+         s.address,
+         st_y(s.location::geometry),
+         st_x(s.location::geometry),
+         round((st_distance(s.location, v_here) / 1000)::numeric, 2),
+         is_open_now(s.open_time, s.close_time),
+         -- whole-name similarity, or how well the query matches part of the name
+         -- ("milk" inside "toned milk"); 1 = exact
+         greatest(similarity(p.name_normalized, v_query),
+                  word_similarity(v_query, p.name_normalized))
+  from products p
+  join stores s on s.store_id = p.store_id
+  where (p.name_normalized % v_query           -- similar whole name (typos)
+         or v_query <% p.name_normalized)      -- query matches a word in the name
+    and p.quantity > 0
+    and is_store_visible(s.status, s.suspended_until)
+    and st_dwithin(s.location, v_here, p_radius_km * 1000)  -- metres; uses the GIST index
+  order by
+    case when p_sort_by = 'price' then p.price end,
+    st_distance(s.location, v_here),
+    p.price
+  limit 50;
+end;
+$$;
+
+
+-- =====================================================================
+-- compare_basket: for each visible store within the radius, the best
+-- match for every basket item, what is missing, and the total.
+-- Stores with the most items come first (so complete baskets first),
+-- then the cheapest, then the nearest.
+--   p_items  item names, e.g. array['tomato', 'onion', 'toned milk']
+--   p_qty    optional quantity per item, same order; default 1 each
+-- =====================================================================
+create or replace function compare_basket(
+  p_items     text[],
+  p_lat       double precision,
+  p_lng       double precision,
+  p_radius_km double precision default 5,
+  p_qty       integer[] default null
+)
+returns table (
+  store_id      bigint,
+  store_name    text,
+  distance_km   numeric,
+  is_open       boolean,
+  items_found   integer,
+  items_missing text[],
+  basket_total  numeric,
+  matched_items jsonb  -- [{item, product_id, product_name, unit, qty, unit_price, line_total}]
+)
+language plpgsql
+stable
+set search_path = public, extensions
+as $$
+#variable_conflict use_column
+declare
+  v_here  geography := st_setsrid(st_makepoint(p_lng, p_lat), 4326)::geography;
+  v_count integer   := coalesce(array_length(p_items, 1), 0);
+  v_qty   integer[] := coalesce(p_qty, array_fill(1, array[v_count]));
+begin
+  if v_count = 0 or v_count > 30 then
+    raise exception 'basket must have between 1 and 30 items';
+  end if;
+  if coalesce(array_length(v_qty, 1), 0) <> v_count then
+    raise exception 'p_qty must have one quantity for each item';
+  end if;
+  if exists (select 1 from unnest(v_qty) q where q is null or q <= 0) then
+    raise exception 'every quantity must be at least 1';
+  end if;
+  if p_radius_km is null or p_radius_km <= 0 or p_radius_km > 50 then
+    raise exception 'radius_km must be more than 0 and at most 50, got %', p_radius_km;
+  end if;
+
+  return query
+  with wanted as (
+    select w.pos, lower(trim(w.item)) as item, w.qty
+    from unnest(p_items, v_qty) with ordinality as w(item, qty, pos)
+  ),
+  nearby as (
+    select s.store_id, s.name, s.open_time, s.close_time,
+           round((st_distance(s.location, v_here) / 1000)::numeric, 2) as dist_km
+    from stores s
+    where is_store_visible(s.status, s.suspended_until)
+      and st_dwithin(s.location, v_here, p_radius_km * 1000)
+  ),
+  best as (
+    -- for every store and basket item: the closest-named product with
+    -- enough stock (cheapest one if two match equally well), or nulls
+    select n.store_id, w.pos, w.item, w.qty,
+           m.product_id, m.name_raw, m.unit, m.price
+    from nearby n
+    cross join wanted w
+    left join lateral (
+      select p.product_id, p.name_raw, p.unit, p.price
+      from products p
+      where p.store_id = n.store_id
+        and p.quantity >= w.qty
+        and (p.name_normalized % w.item or w.item <% p.name_normalized)
+      order by similarity(p.name_normalized, w.item) desc, p.price
+      limit 1
+    ) m on true
+  )
+  select n.store_id,
+         n.name,
+         n.dist_km,
+         is_open_now(n.open_time, n.close_time),
+         count(b.product_id)::integer,
+         coalesce(array_agg(b.item order by b.pos) filter (where b.product_id is null), '{}'),
+         coalesce(sum(b.price * b.qty), 0),
+         coalesce(jsonb_agg(jsonb_build_object(
+                    'item',         b.item,
+                    'product_id',   b.product_id,
+                    'product_name', b.name_raw,
+                    'unit',         b.unit,
+                    'qty',          b.qty,
+                    'unit_price',   b.price,
+                    'line_total',   b.price * b.qty) order by b.pos)
+                  filter (where b.product_id is not null), '[]'::jsonb)
+  from nearby n
+  join best b on b.store_id = n.store_id
+  group by n.store_id, n.name, n.dist_km, n.open_time, n.close_time
+  having count(b.product_id) > 0
+  order by count(b.product_id) desc,  -- most items found first
+           sum(b.price * b.qty),      -- then cheapest
+           n.dist_km;                 -- then nearest
+end;
+$$;
+
+
+-- =====================================================================
+-- nearest_available_partner: the closest delivery partner to a store
+-- who is available and not already on a delivery. No row if none is
+-- free within the radius.
+-- =====================================================================
+create or replace function nearest_available_partner(
+  p_store_id  bigint,
+  p_radius_km double precision default 5
+)
+returns table (
+  partner_id  uuid,
+  full_name   text,
+  phone       text,
+  distance_km numeric
+)
+language sql
+stable
+set search_path = public, extensions
+as $$
+  select dp.partner_id,
+         pr.full_name,
+         pr.phone,
+         round((st_distance(dp.location, s.location) / 1000)::numeric, 2)
+  from stores s
+  join delivery_partners dp
+    on dp.is_available
+   and st_dwithin(dp.location, s.location, p_radius_km * 1000)
+  join profiles pr on pr.user_id = dp.partner_id
+  where s.store_id = p_store_id
+    and not exists (
+      select 1 from deliveries d
+      where d.partner_id = dp.partner_id
+        and d.status in ('assigned', 'picked_up'))
+  order by dp.location <-> s.location  -- nearest first (KNN distance operator)
+  limit 1;
+$$;
+
+
+-- =====================================================================
+-- place_order: places an order as ONE transaction.
+-- Checks the store and stock, locks the product rows, then writes orders
+-- and order_items and reduces stock. If any step fails, the whole call is
+-- rolled back, so stock and orders never disagree.
+-- Returns the new order_id.
+-- =====================================================================
+create or replace function place_order(
+  p_customer_id   uuid,
+  p_store_id      bigint,
+  p_delivery_mode text,
+  p_product_ids   bigint[],
+  p_qty           integer[]
+)
+returns bigint
+language plpgsql
+set search_path = public, extensions
+as $$
+declare
+  v_store    stores%rowtype;
+  v_count    integer := coalesce(array_length(p_product_ids, 1), 0);
+  v_problems text;
+  v_total    numeric;
+  v_order_id bigint;
+begin
+  -- 1. check the input
+  if v_count = 0 or v_count <> coalesce(array_length(p_qty, 1), 0) then
+    raise exception 'need at least one product and one quantity for each product';
+  end if;
+  if exists (select 1 from unnest(p_qty) q where q is null or q <= 0) then
+    raise exception 'every quantity must be at least 1';
+  end if;
+  if (select count(distinct x) from unnest(p_product_ids) x) <> v_count then
+    raise exception 'product ids must be unique and not null';
+  end if;
+
+  -- 2. check the store
+  select * into v_store from stores where store_id = p_store_id;
+  if not found then
+    raise exception 'store % does not exist', p_store_id;
+  end if;
+  if not is_store_visible(v_store.status, v_store.suspended_until) then
+    raise exception 'store % is not taking orders', p_store_id;
+  end if;
+  if not is_open_now(v_store.open_time, v_store.close_time) then
+    raise exception 'store % is closed now', p_store_id;
+  end if;
+
+  -- 3. lock the product rows so two orders can't sell the same stock.
+  --    Locking in product_id order stops two orders deadlocking.
+  perform 1
+  from products p
+  where p.product_id = any (p_product_ids)
+  order by p.product_id
+  for update;
+
+  -- 4. every product must be in this store with enough stock
+  select string_agg(
+           coalesce(p.name_raw, 'product ' || w.product_id)
+             || ' (wanted ' || w.qty || ', in stock ' || coalesce(p.quantity, 0) || ')',
+           ', ')
+  into v_problems
+  from unnest(p_product_ids, p_qty) as w(product_id, qty)
+  left join products p on p.product_id = w.product_id and p.store_id = p_store_id
+  where p.product_id is null or p.quantity < w.qty;
+
+  if v_problems is not null then
+    raise exception 'not enough stock: %', v_problems;
+  end if;
+
+  -- 5. write the order, its items and the new stock
+  select sum(p.price * w.qty) into v_total
+  from unnest(p_product_ids, p_qty) as w(product_id, qty)
+  join products p on p.product_id = w.product_id;
+
+  insert into orders (customer_id, store_id, total_amount, delivery_mode, pickup_code)
+  values (p_customer_id, p_store_id, v_total, p_delivery_mode,
+          lpad(floor(random() * 10000)::int::text, 4, '0'))
+  returning order_id into v_order_id;
+
+  insert into order_items (order_id, product_id, qty, unit_price)
+  select v_order_id, p.product_id, w.qty, p.price
+  from unnest(p_product_ids, p_qty) as w(product_id, qty)
+  join products p on p.product_id = w.product_id;
+
+  update products p
+  set quantity = p.quantity - w.qty
+  from unnest(p_product_ids, p_qty) as w(product_id, qty)
+  where p.product_id = w.product_id;
+
+  return v_order_id;
+end;
+$$;
