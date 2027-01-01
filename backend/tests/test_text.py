@@ -1,7 +1,7 @@
 """services/text.py: cleaning, unit spelling, and the no-LLM listing parser."""
 import pytest
 
-from app.services.text import clean_text, normalize_unit, parse_listing, split_size, validate_listing
+from app.services.text import clean_text, normalize_unit, parse_listing, product_words, split_size, validate_listing
 
 
 def test_clean_text():
@@ -78,3 +78,11 @@ def test_split_size():
     assert split_size("eggs 1 dozen") == ("eggs", None)  # counted items use the usual size
     assert split_size("paracetamol 500 mg") == ("paracetamol 500 mg", None)
     assert split_size("5 kg") == ("5 kg", None)
+
+
+@pytest.mark.parametrize("typed, words", [
+    ("Milk 500ml", "milk"), ("milk packet", "milk"), ("eggs 1 dozen", "eggs"), ("ponni rice", "ponni rice"),
+    ("backpack", "backpack"), ("packet", "packet"), ("5 kg", "5 kg"),
+])
+def test_product_words(typed, words):
+    assert product_words(typed) == words

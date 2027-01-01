@@ -34,6 +34,7 @@ STOCK_RE = re.compile(
     + r"|in stock|left|available)\b",             # 10 bags, 15 packets
     re.IGNORECASE,
 )
+PACK_WORD_RE = re.compile(r"\s+(?:packs?|packets?|pouch|pouches)$")
 FILLER_RE = re.compile(r"\b(?:for|at|each|per|price|rate|only)\b|[@/:=\-]")
 
 # Same rule as the CHECK on products.unit, and the amount must be above 0
@@ -90,6 +91,11 @@ def split_size(text: str) -> tuple[str, str | None]:
     if not name or not unit or not re.match(UNIT_PATTERN, unit):
         return clean, None
     return name, unit if unit.split()[1] in ("kg", "g", "l", "ml") else None
+
+
+def product_words(text: str) -> str:
+    """A search without its pack size: 'Milk 500ml' and 'milk packet' -> 'milk'."""
+    return PACK_WORD_RE.sub("", split_size(text)[0])
 
 
 def _take(pattern: re.Pattern, text: str) -> tuple[re.Match | None, str]:

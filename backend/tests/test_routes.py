@@ -81,6 +81,15 @@ def test_search_sends_cleaned_query(client, monkeypatch):
                                                "p_radius_km": 5.0, "p_sort_by": "price"})]
 
 
+def test_search_ignores_the_pack_size(client, monkeypatch):
+    """The size is dropped from what is typed and from what the AI answers."""
+    monkeypatch.setattr(search_route, "normalize_query", {"milk": "milk", "paal paakit": "milk packet"}.get)
+    use_db(FakeDB({"milk": [{"product_name": "Toned Milk"}]}))
+    for typed in ("Milk 500ml", "milk packet", "paal paakit"):
+        body = client.get("/search", params={"q": typed, "lat": 12.84, "lng": 80.15}).json()
+        assert (body["searched_for"], body["count"]) == ("milk", 1)
+
+
 def test_search_retries_with_raw_text(client, monkeypatch):
     monkeypatch.setattr(search_route, "normalize_query", lambda q: "something wrong")
     db = use_db(FakeDB({"thakaali": [TOMATO_ROW]}))

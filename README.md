@@ -13,6 +13,8 @@
 ![Supabase](https://img.shields.io/badge/Supabase-Auth_%26_Database-3FCF8E?logo=supabase&logoColor=white)
 ![OpenRouter](https://img.shields.io/badge/AI-OpenRouter-6467F2?logo=openrouter&logoColor=white)
 
+### [Open the live website](https://kadai-chennai.onrender.com)
+
 [Features](#features) · [AI with OpenRouter](#ai-with-openrouter) · [Architecture](#architecture) · [Data model](#data-model) · [Getting started](#getting-started) · [API](#api) · [Documentation](#documentation)
 
 </div>

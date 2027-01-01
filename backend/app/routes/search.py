@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.ai import normalize_query
 from app.db import get_db
-from app.services.text import clean_text
+from app.services.text import clean_text, product_words
 
 router = APIRouter(tags=["search"])
 
@@ -26,7 +26,8 @@ def search(
     db=Depends(get_db),
 ):
     """Products matching q in open-for-business stores near (lat, lng)."""
-    searched_for = normalize_query(q)
+    # The pack size is dropped before and after cleaning: 'paal packet' -> 'milk packet' -> 'milk'.
+    searched_for = product_words(normalize_query(product_words(q)))
     if not searched_for:
         raise HTTPException(400, "Type something to search for")
     results = _search(db, searched_for, lat, lng, radius_km, sort_by)
