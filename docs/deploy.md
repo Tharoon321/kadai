@@ -32,19 +32,19 @@ The first pipeline run starts on its own, under the repository's **Actions** tab
 ## 3. Render
 
 1. Sign in at https://render.com with GitHub.
-2. Choose **New → Blueprint** and pick the repository. Render reads `render.yaml` and shows two services, `kadai-api` and `kadai-web`.
+2. Choose **New → Blueprint** and pick the repository. Render reads `render.yaml` and shows two services, `kadai-chennai-api` and `kadai-chennai`.
 3. Fill in the values it asks for:
 
    | Service | Key | Value |
    |---|---|---|
-   | kadai-api | `SUPABASE_URL` | Project URL |
-   | kadai-api | `SUPABASE_SERVICE_ROLE_KEY` | the **service_role** key |
-   | kadai-api | `OPENROUTER_API_KEY` | your OpenRouter key |
-   | kadai-api | `OPENROUTER_MODEL` | the value in `backend/.env.example` |
-   | kadai-api | `FRONTEND_ORIGINS` | `https://kadai-web.onrender.com` |
-   | kadai-web | `VITE_API_URL` | `https://kadai-api.onrender.com` |
-   | kadai-web | `VITE_SUPABASE_URL` | Project URL |
-   | kadai-web | `VITE_SUPABASE_ANON_KEY` | the **anon** key, never service_role |
+   | kadai-chennai-api | `SUPABASE_URL` | Project URL |
+   | kadai-chennai-api | `SUPABASE_SERVICE_ROLE_KEY` | the **service_role** key |
+   | kadai-chennai-api | `OPENROUTER_API_KEY` | your OpenRouter key |
+   | kadai-chennai-api | `OPENROUTER_MODEL` | the value in `backend/.env.example` |
+   | kadai-chennai-api | `FRONTEND_ORIGINS` | `https://kadai-chennai.onrender.com` |
+   | kadai-chennai | `VITE_API_URL` | `https://kadai-chennai-api.onrender.com` |
+   | kadai-chennai | `VITE_SUPABASE_URL` | Project URL |
+   | kadai-chennai | `VITE_SUPABASE_ANON_KEY` | the **anon** key, never service_role |
 
 4. Apply the blueprint and wait until both services are live.
 5. **Compare the real addresses** at the top of each service page with the two you typed. If a name was taken, Render adds some letters. In that case, correct `FRONTEND_ORIGINS` and `VITE_API_URL`, then deploy both again (**Manual Deploy**). The website needs this because its settings are built into the files.
@@ -53,7 +53,7 @@ The first pipeline run starts on its own, under the repository's **Actions** tab
 
 In **Supabase → Authentication → URL Configuration**:
 
-- **Site URL:** the website address, such as `https://kadai-web.onrender.com`
+- **Site URL:** the website address, such as `https://kadai-chennai.onrender.com`
 - **Redirect URLs:** the same address followed by `/**`
 
 Without this, the confirmation email sends new users to localhost.
@@ -65,10 +65,10 @@ Without this, the confirmation email sends new users to localhost.
 
    | Tab | Name | Value |
    |---|---|---|
-   | Secrets | `RENDER_API_DEPLOY_HOOK` | the deploy hook of kadai-api |
-   | Secrets | `RENDER_WEB_DEPLOY_HOOK` | the deploy hook of kadai-web |
-   | Variables | `API_URL` | `https://kadai-api.onrender.com` |
-   | Variables | `WEB_URL` | `https://kadai-web.onrender.com` |
+   | Secrets | `RENDER_API_DEPLOY_HOOK` | the deploy hook of kadai-chennai-api |
+   | Secrets | `RENDER_WEB_DEPLOY_HOOK` | the deploy hook of kadai-chennai |
+   | Variables | `API_URL` | `https://kadai-chennai-api.onrender.com` |
+   | Variables | `WEB_URL` | `https://kadai-chennai.onrender.com` |
 
 3. Go to **Actions → CI/CD → Run workflow**. The two deploy jobs should finish with "is live".
 

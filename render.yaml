@@ -4,7 +4,7 @@
 # so Render's own deploy-on-push is off.
 services:
   - type: web
-    name: kadai-api
+    name: kadai-chennai-api
     runtime: python
     plan: free
     region: singapore # closest to Chennai
@@ -18,17 +18,17 @@ services:
         value: 3.11.11
       - key: SUPABASE_URL
         sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY # backend only; never add it to kadai-web
+      - key: SUPABASE_SERVICE_ROLE_KEY # backend only; never add it to kadai-chennai
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
       - key: OPENROUTER_MODEL
         sync: false
-      - key: FRONTEND_ORIGINS # the website's URL, e.g. https://kadai-web.onrender.com
+      - key: FRONTEND_ORIGINS # the website's URL, e.g. https://kadai-chennai.onrender.com
         sync: false
 
   - type: web
-    name: kadai-web
+    name: kadai-chennai
     runtime: static
     rootDir: frontend
     # version.txt lets the pipeline check which commit is live.
@@ -38,7 +38,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: VITE_API_URL # the API's URL, e.g. https://kadai-api.onrender.com
+      - key: VITE_API_URL # the API's URL, e.g. https://kadai-chennai-api.onrender.com
         sync: false
       - key: VITE_SUPABASE_URL
         sync: false
