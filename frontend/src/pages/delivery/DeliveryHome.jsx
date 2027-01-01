@@ -70,11 +70,12 @@ function LocationSection({ saved, isAvailable, onSaved }) {
 // partner as not available, and frees them when it ends, so check again at both moments.
 function DutyCard({ onJob }) {
   const me = useApi(deliveryMe, [onJob])
+  const [justSaved, setJustSaved] = useState(false) // true before the saved location is loaded again
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   async function setDuty(isAvailable) {
-    if (isAvailable && !me.data.has_location) {
+    if (isAvailable && !me.data.has_location && !justSaved) {
       setError('Set your location first: tap the map below or use your current location, then click Save location.')
       return
     }
@@ -88,6 +89,12 @@ function DutyCard({ onJob }) {
     } finally {
       setBusy(false)
     }
+  }
+
+  function locationSaved() {
+    setJustSaved(true)
+    setError('')
+    me.retry()
   }
 
   if (me.loading && !me.data) return <StatusMessage type="loading" title="Checking your status…" />
@@ -111,7 +118,7 @@ function DutyCard({ onJob }) {
         )}
       </div>
       {error && <p className="warning">{error}</p>}
-      <LocationSection saved={saved} isAvailable={onDuty} onSaved={me.retry} />
+      <LocationSection saved={saved} isAvailable={onDuty} onSaved={locationSaved} />
     </section>
   )
 }
