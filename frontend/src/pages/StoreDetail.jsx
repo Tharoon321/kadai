@@ -1,3 +1,4 @@
+import { Clock, Phone } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { getStore, getStoreProducts, placeOrder } from '../api'
@@ -71,7 +72,7 @@ export default function StoreDetail() {
           <h1>{store.name} <OpenTag isOpen={store.is_open} /></h1>
           <p className="muted">{store.address}</p>
           <p>
-            🕒 {clock(store.open_time)} – {clock(store.close_time)} · 📞 <a href={`tel:${store.phone}`}>{store.phone}</a>
+            <Clock size={15} className="icon" aria-hidden="true" /> {clock(store.open_time)} – {clock(store.close_time)} · <Phone size={15} className="icon" aria-hidden="true" /> <a href={`tel:${store.phone}`}>{store.phone}</a>
           </p>
         </div>
         <MapView you={place} stores={[{ id: store.store_id, name: store.name, lat: store.lat, lng: store.lng, isOpen: store.is_open }]} height={200} />

@@ -2,7 +2,12 @@
 import pytest
 
 from app.services.orders import (
-    FLOWS, StatusError, allowed_changes, check_transition, needs_pickup_code, next_status,
+    FLOWS,
+    StatusError,
+    allowed_changes,
+    check_transition,
+    needs_pickup_code,
+    next_status,
 )
 
 # Full happy paths: (mode, [(new status, who sets it), ...])

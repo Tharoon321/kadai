@@ -2,9 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import StatusMessage from '../components/StatusMessage'
 import { homeFor, useAuth } from '../context/AuthContext'
-
-// Only allow going back to a page on this site after login.
-export const safeNext = (value) => (value && value.startsWith('/') && !value.startsWith('//') ? value : null)
+import { safeNext } from '../safeNext'
 
 function friendly(error) {
   const text = error?.message || ''

@@ -1,5 +1,7 @@
+import { Lightbulb, Scale } from 'lucide-react'
 import { useState } from 'react'
 import { adminComplaints, decideComplaint } from '../../api'
+import LoadError from '../../components/LoadError'
 import PenaltyDialog from '../../components/PenaltyDialog'
 import StatusMessage from '../../components/StatusMessage'
 import { dateTime, rupees, words } from '../../format'
@@ -28,7 +30,7 @@ function ComplaintCard({ complaint, busy, onDecide, onPenalise }) {
         Customer paid <strong>{rupees(c.claimed_price)}</strong>, Kadai showed <strong>{rupees(c.app_price_at_time)}</strong>
         {c.product && <span className="muted"> (now {rupees(c.product.price)})</span>}
       </p>
-      {c.ai_note && <p className="ai-note small"><span aria-hidden="true">💡</span> {c.ai_note}</p>}
+      {c.ai_note && <p className="ai-note small"><Lightbulb size={18} className="icon" aria-hidden="true" /> {c.ai_note}</p>}
       {c.photo_url && <p className="small"><a href={c.photo_url} target="_blank" rel="noreferrer noopener">View photo ↗</a></p>}
 
       <p className="muted small">
@@ -38,7 +40,7 @@ function ComplaintCard({ complaint, busy, onDecide, onPenalise }) {
       </p>
       {c.penalty && (
         <p className="info small">
-          ⚖️ {words(c.penalty.type)} applied{c.penalty.fine_amount && ` (${rupees(c.penalty.fine_amount)})`} on {dateTime(c.penalty.applied_at)}
+          <Scale size={16} className="icon" aria-hidden="true" /> {words(c.penalty.type)} applied{c.penalty.fine_amount && ` (${rupees(c.penalty.fine_amount)})`} on {dateTime(c.penalty.applied_at)}
         </p>
       )}
 
@@ -99,7 +101,7 @@ export default function AdminComplaints() {
       {notice && <StatusMessage type="success">{notice}</StatusMessage>}
       {actionError && <StatusMessage type="error" title="That didn't work">{actionError}</StatusMessage>}
       {loading && !data && <StatusMessage type="loading" title="Loading complaints…" />}
-      {error && <StatusMessage type="error" title="Couldn't load complaints" action={<button type="button" className="button" onClick={retry}>Try again</button>}>{error.message}</StatusMessage>}
+      {error && <LoadError title="Couldn't load complaints" error={error} onRetry={retry} />}
       {data && data.length === 0 && <StatusMessage type="empty" title={tab === 'pending' ? 'No complaints waiting' : 'Nothing here'} />}
 
       {data && data.length > 0 && (

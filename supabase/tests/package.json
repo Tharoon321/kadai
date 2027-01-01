@@ -1,0 +1,13 @@
+{
+  "name": "kadai-sql-tests",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end tests of the Kadai SQL on PGlite (Postgres + PostGIS + pg_trgm in Node). No server, no Docker.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.8",
+    "@electric-sql/pglite-postgis": "0.2.8"
+  }
+}

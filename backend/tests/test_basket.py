@@ -2,7 +2,13 @@
 from decimal import Decimal
 
 from app.services.basket import (
-    best_store_facts, compare_stores, fallback_explanation, line_total, rank_stores, store_summary,
+    best_store_facts,
+    compare_stores,
+    fallback_explanation,
+    line_total,
+    rank_stores,
+    retry_names,
+    store_summary,
 )
 
 
@@ -95,3 +101,29 @@ def test_compare_stores_ranks_complete_first_even_if_dearer():
 
 def test_compare_stores_with_no_rows():
     assert compare_stores([]) == []
+
+
+# ---------- retry when the AI renames an item into something no shop has ----------
+
+def missing(name, items_missing):
+    return {"store_name": name, "items_missing": items_missing}
+
+
+def test_retry_uses_typed_word_when_ai_word_found_nowhere():
+    stores = [missing("A", ["vengayam"]), missing("B", ["vengayam", "eggs"])]
+    assert retry_names(["tomato", "vengayam", "eggs"], ["tomato", "onion", "eggs"], stores) == [
+        "tomato", "onion", "eggs"]
+
+
+def test_no_retry_when_ai_word_is_found():
+    stores = [missing("A", []), missing("B", ["tomato"])]
+    assert retry_names(["tomato"], ["thakkali"], stores) is None
+
+
+def test_no_retry_when_nothing_was_renamed():
+    stores = [missing("A", ["saffron"])]
+    assert retry_names(["saffron"], ["saffron"], stores) is None
+
+
+def test_retry_when_no_shop_matched_anything():
+    assert retry_names(["vengayam"], ["onion"], []) == ["onion"]

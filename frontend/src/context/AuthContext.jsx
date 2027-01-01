@@ -33,7 +33,11 @@ export function AuthProvider({ children }) {
     let cancelled = false
     getMe()
       .then((me) => !cancelled && setProfile(me))
-      .catch(() => !cancelled && setProfile(null))
+      .catch((err) => {
+        if (cancelled) return
+        setProfile(null)
+        if (err.status === 401) supabase.auth.signOut({ scope: 'local' }) // login no longer valid: ask for a new one
+      })
       .finally(() => !cancelled && setProfileLoadedFor(userId))
     return () => {
       cancelled = true

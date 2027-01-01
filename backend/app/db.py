@@ -6,7 +6,9 @@ lives only in backend/.env and must never reach the frontend.
 import os
 from functools import lru_cache
 
-from supabase import Client, create_client
+from supabase import Client, ClientOptions, create_client
+
+QUERY_TIMEOUT_SECONDS = 20  # the default is 120, far too long for someone waiting on a page
 
 
 @lru_cache
@@ -16,4 +18,4 @@ def get_db() -> Client:
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
     if not url or not key:
         raise RuntimeError("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in backend/.env")
-    return create_client(url, key)
+    return create_client(url, key, ClientOptions(postgrest_client_timeout=QUERY_TIMEOUT_SECONDS))

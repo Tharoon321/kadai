@@ -1,5 +1,6 @@
 """ai.py with OpenRouter mocked: good replies, bad replies, timeouts, no key."""
 import httpx
+import pytest
 
 from app import ai
 
@@ -17,23 +18,46 @@ BASKET_FALLBACK = ("Sri Lakshmi Provision Store has all 4 items for Rs 173.00, 2
 
 def test_normalize_uses_llm_reply(llm):
     llm["reply"] = "Tomato."
-    assert ai.normalize_query("thakkali") == "tomato"
+    assert ai.normalize_query("thakaali") == "tomato"
     assert llm["calls"][0]["timeout"] == ai.TIMEOUT_SECONDS
+
+
+def test_request_turns_reasoning_off_and_sends_one_model(llm):
+    llm["reply"] = "tomato"
+    ai.normalize_query("thakaali")
+    payload = llm["calls"][0]["json"]
+    assert payload["model"] == "test-model"
+    assert payload["reasoning"] == {"enabled": False}
+    assert "models" not in payload
+
+
+def test_several_models_become_a_fallback_list(llm, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_MODEL", " busy/model:free , backup/model:free ,")
+    llm["reply"] = "tomato"
+    assert ai.normalize_query("thakaali") == "tomato"
+    payload = llm["calls"][0]["json"]
+    assert payload["model"] == "busy/model:free"
+    assert payload["models"] == ["busy/model:free", "backup/model:free"]
+
+
+def test_empty_reply_falls_back(llm):
+    llm["reply"] = None  # what a "thinking" model returns when it runs out of tokens
+    assert ai.normalize_query("Thakaali") == "thakaali"
 
 
 def test_normalize_falls_back_on_timeout(llm):
     llm["error"] = httpx.ReadTimeout("too slow")
-    assert ai.normalize_query("  Thakkali  ") == "thakkali"
+    assert ai.normalize_query("  Thakaali  ") == "thakaali"
 
 
 def test_normalize_falls_back_on_http_error(llm):
     llm["status"] = 500
-    assert ai.normalize_query("Vengayam") == "vengayam"
+    assert ai.normalize_query("Vengaayam") == "vengaayam"
 
 
 def test_normalize_rejects_chatty_reply(llm):
     llm["reply"] = "Sure! The English name for that vegetable is tomato, which is used in many dishes"
-    assert ai.normalize_query("thakkali") == "thakkali"
+    assert ai.normalize_query("thakaali") == "thakaali"
 
 
 def test_normalize_without_api_key_makes_no_call(llm, monkeypatch):
@@ -108,4 +132,23 @@ def test_explain_falls_back_on_timeout(llm):
 
 def test_explain_empty_result_makes_no_call(llm):
     assert ai.explain_basket([]).startswith("None of the nearby shops")
+    assert llm["calls"] == []
+
+
+def test_normalize_asks_the_ai_once_per_word(llm):
+    llm["reply"] = "tomato"
+    assert ai.normalize_query("Thakaali") == ai.normalize_query(" thakaali ") == "tomato"
+    assert len(llm["calls"]) == 1
+
+
+def test_normalize_does_not_remember_failures(llm):
+    llm["status"] = 429
+    assert ai.normalize_query("thakaali") == "thakaali"
+    llm.update(status=200, reply="tomato")
+    assert ai.normalize_query("thakaali") == "tomato"
+
+
+@pytest.mark.parametrize("typed, name", [("Thakkali", "tomato"), (" paal ", "milk"), ("தக்காளி", "tomato")])
+def test_common_tamil_words_need_no_ai(llm, typed, name):
+    assert ai.normalize_query(typed) == name
     assert llm["calls"] == []

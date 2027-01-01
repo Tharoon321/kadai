@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { addProduct, deleteProduct, getStoreProducts, parseListing, updateProduct } from '../../api'
+import LoadError from '../../components/LoadError'
 import StatusMessage from '../../components/StatusMessage'
 import { useApi } from '../../useApi'
 import StoreSwitcher from './StoreSwitcher'
@@ -185,7 +186,7 @@ export default function ShopProducts() {
 
   if (loading) return <div className="page"><StatusMessage type="loading" title="Loading your shop…" /></div>
   if (error) {
-    return <div className="page narrow"><StatusMessage type="error" title="Couldn't load your shop" action={<button type="button" className="button" onClick={reload}>Try again</button>}>{error.message}</StatusMessage></div>
+    return <div className="page narrow"><LoadError title="Couldn't load your shop" error={error} onRetry={reload} /></div>
   }
   if (!store) {
     return <div className="page narrow"><StatusMessage type="empty" title="Register your shop first" action={<Link to="/shop" className="button primary">Register shop</Link>} /></div>
@@ -218,7 +219,7 @@ export default function ShopProducts() {
         {list.length > 5 && <input type="search" className="filter" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter products" />}
       </div>
       {products.loading && !products.data && <StatusMessage type="loading" title="Loading products…" />}
-      {products.error && <StatusMessage type="error" title="Couldn't load products" action={<button type="button" className="button" onClick={products.retry}>Try again</button>}>{products.error.message}</StatusMessage>}
+      {products.error && <LoadError title="Couldn't load products" error={products.error} onRetry={products.retry} />}
       {products.data && list.length === 0 && <StatusMessage type="empty" title="No products yet">Add your first product above.</StatusMessage>}
       <ul className="product-list">
         {shown.map((p) => (

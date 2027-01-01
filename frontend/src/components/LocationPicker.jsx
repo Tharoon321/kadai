@@ -1,8 +1,10 @@
 // Click the map to choose a point (used for a shop's location).
+import { MapPin } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { CircleMarker, MapContainer, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { CircleMarker, useMap, useMapEvents } from 'react-leaflet'
+import { VIT_CHENNAI } from '../constants'
+import BaseMap from './BaseMap'
 
-const VIT_CHENNAI = [12.8406, 80.1534]
 const PIN_STYLE = { color: '#166534', fillColor: '#22c55e', fillOpacity: 0.95, weight: 3 }
 
 function ClickToPick({ onPick }) {
@@ -11,17 +13,24 @@ function ClickToPick({ onPick }) {
 }
 
 // Moves the map only when asked (after "use my location"), not on every click.
-function FlyTo({ target }) {
+function MoveTo({ target }) {
   const map = useMap()
   useEffect(() => {
-    if (target) map.setView([target.lat, target.lng], 17)
+    if (target) map.setView([target.lat, target.lng], 17, { animate: false })
   }, [target, map])
   return null
 }
 
 // value: { lat, lng } or null
-export default function LocationPicker({ value, onChange, height = 280 }) {
-  const [flyTarget, setFlyTarget] = useState(null)
+// hint and locateLabel change the wording (defaults are for registering a shop).
+export default function LocationPicker({
+  value,
+  onChange,
+  height = 280,
+  hint = 'Click the map where your shop is.',
+  locateLabel = "I'm at the shop now",
+}) {
+  const [moveTarget, setMoveTarget] = useState(null)
   const [error, setError] = useState('')
   const [locating, setLocating] = useState(false)
 
@@ -36,11 +45,11 @@ export default function LocationPicker({ value, onChange, height = 280 }) {
       (position) => {
         const point = { lat: position.coords.latitude, lng: position.coords.longitude }
         onChange(point)
-        setFlyTarget(point)
+        setMoveTarget(point)
         setLocating(false)
       },
       () => {
-        setError("Couldn't get your location. Click the map where the shop is.")
+        setError("Couldn't get your location. Allow location access, or click the map instead.")
         setLocating(false)
       },
       { timeout: 10000 },
@@ -49,27 +58,21 @@ export default function LocationPicker({ value, onChange, height = 280 }) {
 
   return (
     <div className="location-picker">
-      <div className="map" style={{ height }}>
-        <MapContainer
-          center={value ? [value.lat, value.lng] : VIT_CHENNAI}
-          zoom={value ? 17 : 14}
-          style={{ height: '100%', width: '100%' }}
-        >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-          <ClickToPick onPick={onChange} />
-          <FlyTo target={flyTarget} />
-          {value && <CircleMarker center={[value.lat, value.lng]} radius={10} pathOptions={PIN_STYLE} />}
-        </MapContainer>
-      </div>
+      <BaseMap
+        center={value ? [value.lat, value.lng] : [VIT_CHENNAI.lat, VIT_CHENNAI.lng]}
+        zoom={value ? 17 : 14}
+        height={height}
+      >
+        <ClickToPick onPick={onChange} />
+        <MoveTo target={moveTarget} />
+        {value && <CircleMarker center={[value.lat, value.lng]} radius={10} pathOptions={PIN_STYLE} />}
+      </BaseMap>
       <div className="location-bar">
         <span className="muted small">
-          {value ? `📍 Pinned at ${value.lat.toFixed(5)}, ${value.lng.toFixed(5)}` : 'Click the map where your shop is.'}
+          {value ? <><MapPin size={16} className="icon" aria-hidden="true" /> Pinned at {value.lat.toFixed(5)}, {value.lng.toFixed(5)}</> : hint}
         </span>
         <button type="button" className="button small" onClick={pinMyLocation} disabled={locating}>
-          {locating ? 'Finding you…' : "I'm at the shop now"}
+          {locating ? 'Finding you…' : locateLabel}
         </button>
       </div>
       {error && <p className="location-error">{error}</p>}

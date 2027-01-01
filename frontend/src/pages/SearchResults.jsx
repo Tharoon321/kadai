@@ -1,16 +1,16 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { searchProducts } from '../api'
+import LoadError from '../components/LoadError'
 import LocationBar from '../components/LocationBar'
 import MapView from '../components/MapView'
 import OpenTag from '../components/OpenTag'
 import SearchBox from '../components/SearchBox'
 import StatusMessage from '../components/StatusMessage'
+import { RADII_KM } from '../constants'
 import { useBasket } from '../context/BasketContext'
 import { useLocationPlace } from '../context/LocationContext'
 import { km, rupees } from '../format'
 import { useApi } from '../useApi'
-
-const RADII = [2, 5, 10, 20]
 
 // One map pin per shop, using its first (best-sorted) result for the popup.
 function shopsOnMap(results) {
@@ -34,7 +34,7 @@ export default function SearchResults() {
   const [params, setParams] = useSearchParams()
   const q = (params.get('q') || '').trim()
   const sortBy = params.get('sort') === 'price' ? 'price' : 'distance'
-  const radiusKm = RADII.includes(Number(params.get('radius'))) ? Number(params.get('radius')) : 5
+  const radiusKm = RADII_KM.includes(Number(params.get('radius'))) ? Number(params.get('radius')) : 5
   const { place } = useLocationPlace()
   const basket = useBasket()
 
@@ -51,10 +51,11 @@ export default function SearchResults() {
 
   const results = data?.results || []
   const searchedFor = data?.searched_for || q
-  const biggerRadius = RADII.find((r) => r > radiusKm)
+  const biggerRadius = RADII_KM.find((r) => r > radiusKm)
 
   return (
     <div className="page">
+      <h1 className="visually-hidden">{q ? `Shops with ${q}` : 'Search'}</h1>
       <SearchBox initial={q} key={q} />
       <LocationBar />
 
@@ -74,22 +75,14 @@ export default function SearchResults() {
             <label className="radius">
               Within
               <select value={radiusKm} onChange={(e) => setParam('radius', e.target.value)}>
-                {RADII.map((r) => <option key={r} value={r}>{r} km</option>)}
+                {RADII_KM.map((r) => <option key={r} value={r}>{r} km</option>)}
               </select>
             </label>
           </div>
 
           {loading && <StatusMessage type="loading" title="Looking in nearby shops…" />}
 
-          {!loading && error && (
-            <StatusMessage
-              type="error"
-              title="Search didn't work"
-              action={<button type="button" className="button" onClick={retry}>Try again</button>}
-            >
-              {error.message}
-            </StatusMessage>
-          )}
+          {!loading && error && <LoadError title="Search didn't work" error={error} onRetry={retry} />}
 
           {!loading && !error && results.length === 0 && (
             <StatusMessage

@@ -1,7 +1,8 @@
 // The customer's position. Starts at VIT Chennai until they share their location.
 import { createContext, useContext, useState } from 'react'
+import { VIT_CHENNAI } from '../constants'
 
-const DEFAULT_PLACE = { lat: 12.8406, lng: 80.1534, label: 'VIT Chennai', isDefault: true }
+const DEFAULT_PLACE = { ...VIT_CHENNAI, label: 'VIT Chennai', isDefault: true }
 const STORAGE_KEY = 'kadai.location'
 
 function loadSaved() {

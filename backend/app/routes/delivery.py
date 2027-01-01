@@ -36,33 +36,37 @@ def update_me(body: PartnerUpdate, user: dict = Depends(require_role("delivery")
 
 @router.get("/me")
 def get_me(user: dict = Depends(require_role("delivery")), db=Depends(get_db)):
-    """Whether this partner is on duty and has shared a location."""
-    rows = (db.table("delivery_partners").select("is_available, location")
-            .eq("partner_id", user["user_id"]).execute().data)
+    """Whether this partner is on duty, and their saved position (lat/lng are null if none)."""
+    rows = db.rpc("get_partner", {"p_partner_id": user["user_id"]}).execute().data
     if not rows:
         raise HTTPException(404, "No delivery partner record for this account")
-    return {"partner_id": user["user_id"], "is_available": rows[0]["is_available"],
-            "has_location": rows[0]["location"] is not None}
+    me = rows[0]
+    return {"partner_id": me["partner_id"], "is_available": me["is_available"],
+            "has_location": me["lat"] is not None, "lat": me["lat"], "lng": me["lng"]}
 
 
 @router.get("/jobs")
 def my_jobs(user: dict = Depends(require_role("delivery")), db=Depends(get_db)):
-    """This partner's deliveries, newest first, with the shop to collect from and the customer."""
+    """This partner's latest 50 deliveries, with the shop to collect from and the customer."""
     jobs = (db.table("deliveries")
             .select("order_id, status, assigned_at, picked_up_at, delivered_at, "
                     "orders(status, total_amount, store_id, customer_id)")
-            .eq("partner_id", user["user_id"]).order("assigned_at", desc=True).execute().data)
+            .eq("partner_id", user["user_id"]).order("assigned_at", desc=True).limit(50).execute().data)
+    if not jobs:
+        return []
 
-    stores: dict[int, dict] = {}
+    # Load each shop once and all customers together, not one query per job.
+    stores = {store_id: fetch_stores(db, store_id=store_id)[0]
+              for store_id in {job["orders"]["store_id"] for job in jobs}}
+    people = (db.table("profiles").select("user_id, full_name, phone")
+              .in_("user_id", sorted({job["orders"]["customer_id"] for job in jobs})).execute().data)
+    customers = {p["user_id"]: {"full_name": p["full_name"], "phone": p["phone"]} for p in people}
+
     for job in jobs:
         order = job.pop("orders")
-        store_id = order["store_id"]
-        if store_id not in stores:
-            found = fetch_stores(db, store_id=store_id)
-            stores[store_id] = {key: found[0][key] for key in ("store_id", "name", "phone", "address", "lat", "lng")}
-        customer = (db.table("profiles").select("full_name, phone")
-                    .eq("user_id", order["customer_id"]).execute().data)
+        store = stores[order["store_id"]]
         job.update(order_status=order["status"], total_amount=order["total_amount"],
-                   store=stores[store_id], customer=customer[0] if customer else None,
+                   store={key: store[key] for key in ("store_id", "name", "phone", "address", "lat", "lng")},
+                   customer=customers.get(order["customer_id"]),
                    allowed_changes=allowed_changes("app_delivery", order["status"], "delivery"))
     return jobs

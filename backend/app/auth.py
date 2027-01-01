@@ -2,6 +2,7 @@
 'Authorization: Bearer <token>'; we ask Supabase who it belongs to and
 load their role from profiles."""
 from fastapi import Depends, Header, HTTPException
+from supabase_auth.errors import AuthRetryableError
 
 from app.db import get_db
 
@@ -13,6 +14,8 @@ def get_current_user(authorization: str | None = Header(default=None), db=Depend
     token = authorization[7:].strip()
     try:
         user = db.auth.get_user(token).user
+    except AuthRetryableError:
+        raise  # Supabase is unreachable: a 503, not a wrong login
     except Exception:
         user = None
     if user is None:

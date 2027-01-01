@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { adminStores, reinstateStore } from '../../api'
+import LoadError from '../../components/LoadError'
 import PenaltyDialog from '../../components/PenaltyDialog'
 import StatusMessage from '../../components/StatusMessage'
 import { dateTime, rupees } from '../../format'
@@ -51,7 +52,7 @@ export default function AdminStores() {
       {notice && <StatusMessage type="success">{notice}</StatusMessage>}
       {actionError && <StatusMessage type="error" title="That didn't work">{actionError}</StatusMessage>}
       {loading && !data && <StatusMessage type="loading" title="Loading stores…" />}
-      {error && <StatusMessage type="error" title="Couldn't load stores" action={<button type="button" className="button" onClick={retry}>Try again</button>}>{error.message}</StatusMessage>}
+      {error && <LoadError title="Couldn't load stores" error={error} onRetry={retry} />}
       {data && data.length === 0 && <StatusMessage type="empty" title={`No ${status === 'all' ? '' : status} stores`} />}
 
       {data && data.length > 0 && (

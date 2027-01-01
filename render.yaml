@@ -1,24 +1,64 @@
-# Render blueprint for the Kadai backend (free tier).
-# Render asks for every "sync: false" value when you create the service.
+# Render blueprint: the API and the website, both on free plans.
+# Render asks for every "sync: false" value when the blueprint is created.
+# Deploys are started by GitHub Actions after all checks pass (.github/workflows/ci-cd.yml),
+# so Render's own deploy-on-push is off.
 services:
   - type: web
     name: kadai-api
     runtime: python
     plan: free
+    region: singapore # closest to Chennai
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
+    autoDeployTrigger: "off"
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.11
       - key: SUPABASE_URL
         sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY
+      - key: SUPABASE_SERVICE_ROLE_KEY # backend only; never add it to kadai-web
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
       - key: OPENROUTER_MODEL
         sync: false
-      - key: FRONTEND_ORIGINS
+      - key: FRONTEND_ORIGINS # the website's URL, e.g. https://kadai-web.onrender.com
         sync: false
+
+  - type: web
+    name: kadai-web
+    runtime: static
+    rootDir: frontend
+    # version.txt lets the pipeline check which commit is live.
+    buildCommand: npm ci && npm run build && echo "$RENDER_GIT_COMMIT" > dist/version.txt
+    staticPublishPath: dist
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_API_URL # the API's URL, e.g. https://kadai-api.onrender.com
+        sync: false
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY # the anon key, never the service role key
+        sync: false
+    routes:
+      # Single-page app: React Router handles every path, so refreshing /shop works.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /assets/* # file names change with their content
+        name: Cache-Control
+        value: public, max-age=31536000, immutable

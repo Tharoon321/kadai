@@ -1,6 +1,8 @@
+import { Phone, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { createStore, storeReports, updateStore } from '../../api'
+import LoadError from '../../components/LoadError'
 import OpenTag from '../../components/OpenTag'
 import StatusMessage from '../../components/StatusMessage'
 import StoreForm from '../../components/StoreForm'
@@ -11,7 +13,7 @@ import { useShopStores } from './useShopStores'
 
 function StatusBanner({ store }) {
   if (store.status === 'warned') {
-    return <p className="warning">⚠️ Your shop has a warning. More upheld price complaints lead to fines and suspension.</p>
+    return <p className="warning"><TriangleAlert size={16} className="icon" aria-hidden="true" /> Your shop has a warning. More upheld price complaints lead to fines and suspension.</p>
   }
   if (store.status === 'suspended') {
     return (
@@ -31,11 +33,7 @@ function TrustSection({ storeId }) {
   const { loading, error, data, retry } = useApi(() => storeReports(storeId), [storeId])
   if (loading && !data) return <StatusMessage type="loading" title="Loading complaints and penalties…" />
   if (error) {
-    return (
-      <StatusMessage type="error" title="Couldn't load complaints" action={<button type="button" className="button" onClick={retry}>Try again</button>}>
-        {error.message}
-      </StatusMessage>
-    )
+    return <LoadError title="Couldn't load complaints" error={error} onRetry={retry} />
   }
   return (
     <>
@@ -85,13 +83,7 @@ export default function ShopHome() {
 
   if (loading) return <div className="page"><StatusMessage type="loading" title="Loading your shop…" /></div>
   if (error) {
-    return (
-      <div className="page narrow">
-        <StatusMessage type="error" title="Couldn't load your shop" action={<button type="button" className="button" onClick={reload}>Try again</button>}>
-          {error.message}
-        </StatusMessage>
-      </div>
-    )
+    return <div className="page narrow"><LoadError title="Couldn't load your shop" error={error} onRetry={reload} /></div>
   }
 
   async function create(data) {
@@ -139,7 +131,7 @@ export default function ShopHome() {
         <div><span className="muted small">Wallet</span><strong className={Number(store.wallet_balance) < 0 ? 'negative' : ''}>{rupees(store.wallet_balance)}</strong></div>
         <div><span className="muted small">Hours</span><strong>{clock(store.open_time)} – {clock(store.close_time)}</strong></div>
       </section>
-      <p className="muted">{store.address} · 📞 {store.phone}</p>
+      <p className="muted">{store.address} · <Phone size={15} className="icon" aria-hidden="true" /> {store.phone}</p>
 
       <div className="button-row">
         <Link to="/shop/products" className="button primary">Products</Link>

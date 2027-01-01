@@ -64,11 +64,11 @@ def _store(db, store_id: int) -> dict:
                 .eq("store_id", store_id).execute().data, "Store not found")
 
 
-def _actor(db, order: dict, user: dict) -> str:
+def _actor(db, order: dict, store: dict, user: dict) -> str:
     """How the user is linked to this order: customer, shopkeeper or delivery. 404 if not at all."""
     if user["role"] == "customer" and order["customer_id"] == user["user_id"]:
         return "customer"
-    if user["role"] == "shopkeeper" and _store(db, order["store_id"])["owner_id"] == user["user_id"]:
+    if user["role"] == "shopkeeper" and store["owner_id"] == user["user_id"]:
         return "shopkeeper"
     if user["role"] == "delivery":
         delivery = _delivery(db, order["order_id"])
@@ -77,10 +77,9 @@ def _actor(db, order: dict, user: dict) -> str:
     raise HTTPException(404, "Order not found")
 
 
-def order_view(db, order: dict, actor: str) -> dict:
+def order_view(db, order: dict, store: dict, actor: str) -> dict:
     """An order with its items, store, delivery and the next statuses this person may set."""
     mode = order["delivery_mode"]
-    store = _store(db, order["store_id"])
     rows = (db.table("order_items").select("product_id, qty, unit_price, products(name_raw, unit)")
             .eq("order_id", order["order_id"]).execute().data)
 
@@ -137,15 +136,15 @@ def place_order(body: OrderIn, user: dict = Depends(require_role("customer")), d
         "p_qty": [line.qty for line in body.items],
     }).execute().data
 
-    view = order_view(db, _load_order(db, order_id), "customer")
+    view = order_view(db, _load_order(db, order_id), _store(db, body.store_id), "customer")
     view["message"] = _placed_message(view)
     return view
 
 
 @router.get("/mine")
 def my_orders(user: dict = Depends(get_current_user), db=Depends(get_db)):
-    """Customer: orders they placed. Shopkeeper: orders at their stores. Partner: their deliveries."""
-    query = db.table("orders").select(ORDER_FIELDS).order("created_at", desc=True)
+    """The latest 200. Customer: orders they placed. Shopkeeper: orders at their stores. Partner: their deliveries."""
+    query = db.table("orders").select(ORDER_FIELDS).order("created_at", desc=True).limit(200)
     rows = []
     if user["role"] == "customer":
         rows = query.eq("customer_id", user["user_id"]).execute().data
@@ -169,7 +168,8 @@ def my_orders(user: dict = Depends(get_current_user), db=Depends(get_db)):
 def get_order(order_id: int, user: dict = Depends(get_current_user), db=Depends(get_db)):
     """One order, for its customer, its shop or its delivery partner."""
     order = _load_order(db, order_id)
-    return order_view(db, order, _actor(db, order, user))
+    store = _store(db, order["store_id"])
+    return order_view(db, order, store, _actor(db, order, store, user))
 
 
 @router.put("/{order_id}/status")
@@ -177,7 +177,8 @@ def change_status(order_id: int, body: StatusIn,
                   user: dict = Depends(get_current_user), db=Depends(get_db)):
     """Move an order to its next status, or cancel it. Only valid changes are allowed."""
     order = _load_order(db, order_id)
-    actor = _actor(db, order, user)
+    store = _store(db, order["store_id"])
+    actor = _actor(db, order, store, user)
     try:
         check_transition(order["delivery_mode"], order["status"], body.status, actor)
     except StatusError as exc:
@@ -189,7 +190,7 @@ def change_status(order_id: int, body: StatusIn,
 
     db.rpc("set_order_status", {"p_order_id": order_id, "p_from": order["status"],
                                 "p_to": body.status}).execute()
-    return order_view(db, _load_order(db, order_id), actor)
+    return order_view(db, _load_order(db, order_id), store, actor)
 
 
 @router.post("/{order_id}/assign-partner")
@@ -199,7 +200,7 @@ def retry_assign_partner(order_id: int, user: dict = Depends(require_role("shopk
     order = _load_order(db, order_id)
     check_store_owner(db, order["store_id"], user)
     partner_id = db.rpc("assign_partner", {"p_order_id": order_id}).execute().data
-    view = order_view(db, order, "shopkeeper")
+    view = order_view(db, order, _store(db, order["store_id"]), "shopkeeper")
     view["message"] = ("Delivery partner assigned." if partner_id
                        else "No delivery partner is free nearby yet. Try again in a few minutes.")
     return view

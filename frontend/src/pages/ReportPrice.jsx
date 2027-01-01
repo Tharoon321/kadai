@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { fileComplaint, getStore, getStoreProducts, myComplaints } from '../api'
+import LoadError from '../components/LoadError'
 import StatusMessage from '../components/StatusMessage'
 import { dateTime, rupees } from '../format'
 import { useApi } from '../useApi'
@@ -33,13 +34,7 @@ export default function ReportPrice() {
   }
   if (shop.loading) return <div className="page narrow"><StatusMessage type="loading" title="Loading the product…" /></div>
   if (shop.error) {
-    return (
-      <div className="page narrow">
-        <StatusMessage type="error" title="Couldn't load this product" action={<button type="button" className="button" onClick={shop.retry}>Try again</button>}>
-          {shop.error.message}
-        </StatusMessage>
-      </div>
-    )
+    return <div className="page narrow"><LoadError title="Couldn't load this product" error={shop.error} onRetry={shop.retry} /></div>
   }
 
   const [store, products] = shop.data
@@ -60,6 +55,7 @@ export default function ReportPrice() {
     setSendError('')
     try {
       setSent(await fileComplaint({ productId: product.product_id, claimedPrice: claimed, photoUrl: photoUrl.trim() }))
+      reports.retry()
       reports.retry()
     } catch (err) {
       setSendError(err.message)

@@ -59,6 +59,7 @@ group by s.store_id;   -- name and status depend on the PK, so they need not be 
 | `is_open_now(open, close)` | True if the shop is open right now in Asia/Kolkata time, including shops open past midnight. |
 | `is_store_visible(status, suspended_until)` | True for active/warned shops and for suspensions that have ended, so suspensions expire without a scheduled job. |
 | `get_stores(p_store_id, p_owner_id)` | Stores with `lat`/`lng` (`ST_Y`/`ST_X`), `is_open` and `is_visible` worked out, for the API. |
+| `get_partner(p_partner_id)` | A delivery partner's duty status and saved position as `lat`/`lng`, so the app can show their pin on the map. |
 
 ## 6. Search and basket
 
@@ -93,6 +94,14 @@ left join lateral (
 ) m on true
 ```
 
+### Market dashboard
+
+| Function | What it does |
+|---|---|
+| `platform_insights(p_lat, p_lng)` | Everything the `/insights` page shows, as one JSON value: totals, each shop's position, stock and number of best prices, and the items with the widest price gap. Returns public facts only. |
+
+It uses window functions to compare each price with the same item in other shops (`min(price) over (partition by name_normalized, unit)`), then counts how often each shop has the lowest one.
+
 ## 7. Delivery partners
 
 | Function | What it does |
@@ -125,6 +134,7 @@ Each of these runs as **one transaction**: if any statement fails, everything is
 | Where | Query | What it does |
 |---|---|---|
 | `GET /search` | `rpc search_nearby(...)` | Product search. |
+| `GET /insights` | `rpc platform_insights()` | The market dashboard, cached by the API for 30 seconds. |
 | `POST /basket/compare` | `rpc compare_basket(...)` | Basket comparison. |
 | `POST /orders` | `rpc place_order(...)` | Places an order as one transaction. |
 | `PUT /orders/{id}/status` | `rpc set_order_status(...)` | Status change as one transaction (the rules for who may do what are checked in Python first). |

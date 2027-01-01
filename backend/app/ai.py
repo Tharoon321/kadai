@@ -13,7 +13,7 @@ import httpx
 
 from app.services.basket import best_store_facts, facts_text, fallback_explanation
 from app.services.complaints import fallback_note, note_facts_text, price_gap
-from app.services.text import clean_text, parse_listing, validate_listing
+from app.services.text import TAMIL_WORDS, clean_text, parse_listing, validate_listing
 
 log = logging.getLogger(__name__)
 
@@ -21,11 +21,13 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 TIMEOUT_SECONDS = 8.0
 
 NORMALIZE_PROMPT = (
-    "You turn a shopper's product search into a short English product name. "
+    "You turn a shopper's product search into a short ENGLISH product name. "
     "The search may be in English, Tamil script or Tanglish, and may have typos. "
+    "If it is already an English product name, return it unchanged (only fix spelling). "
+    "Never translate English into Tamil. "
     "Reply with only the product name in lowercase, nothing else. "
-    "Examples: thakkali -> tomato; vengayam -> onion; paal -> milk; "
-    "tomoto -> tomato; ponni arisi -> ponni rice."
+    "Examples: thakkali -> tomato; vengayam -> onion; paal -> milk; tomoto -> tomato; "
+    "ponni arisi -> ponni rice; onion -> onion; toned milk -> toned milk; eggs -> eggs."
 )
 
 PARSE_PROMPT = (
@@ -33,9 +35,9 @@ PARSE_PROMPT = (
     "Tamil or Tanglish. Reply with only a JSON object with these keys: "
     '"name" (short lowercase English product name), '
     '"unit" (pack size such as "5 kg", "500 ml", "1 pc"; use only kg, g, l, ml, pc, pack, strip, dozen, m), '
-    '"price" (rupees for one pack, exactly as written), '
-    '"quantity" (how many packs are in stock, exactly as written). '
-    "Copy numbers exactly as written and never calculate anything. "
+    '"price" (rupees for one pack as a plain number, e.g. 280, without "rs" or ₹), '
+    '"quantity" (how many packs are in stock as a plain whole number, e.g. 10). '
+    "Copy the numbers from the message and never calculate anything. "
     "Use null for anything the message does not say."
 )
 
@@ -54,26 +56,42 @@ NOTE_PROMPT = (
 _NAME_RE = re.compile(r"^[a-z0-9 .\-]{1,60}$")
 _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 
+# Search words the AI has already cleaned. Free models allow few requests a day,
+# and people search for the same things. Only real AI answers are kept, never fallbacks.
+_known_names: dict[str, str] = {}
+MAX_KNOWN_NAMES = 2000
+
+
+def _models() -> list[str]:
+    """OPENROUTER_MODEL may list several models, comma-separated; OpenRouter tries them in order."""
+    return [name.strip() for name in os.getenv("OPENROUTER_MODEL", "").split(",") if name.strip()]
+
 
 def _chat(system: str, user: str, max_tokens: int) -> str | None:
     """Send one chat request to OpenRouter. Returns the reply text, or None on any failure."""
     api_key = os.getenv("OPENROUTER_API_KEY")
-    model = os.getenv("OPENROUTER_MODEL")
-    if not api_key or not model:
+    models = _models()
+    if not api_key or not models:
         return None
+    payload = {
+        "model": models[0],
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        # "Thinking" models would spend the small token budget on reasoning and
+        # return no answer; these tasks are simple, so switch reasoning off.
+        "reasoning": {"enabled": False},
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+    if len(models) > 1:
+        payload["models"] = models  # fallback list for busy or rate-limited free models
     try:
         response = httpx.post(
             OPENROUTER_URL,
             headers={"Authorization": f"Bearer {api_key}"},
-            json={
-                "model": model,
-                "temperature": 0,
-                "max_tokens": max_tokens,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-            },
+            json=payload,
             timeout=TIMEOUT_SECONDS,
         )
         response.raise_for_status()
@@ -82,6 +100,7 @@ def _chat(system: str, user: str, max_tokens: int) -> str | None:
         log.warning("OpenRouter call failed, using fallback: %s", exc)
         return None
     if not isinstance(reply, str) or not reply.strip():
+        log.warning("OpenRouter returned an empty reply, using fallback")
         return None
     return reply.strip()
 
@@ -94,9 +113,16 @@ def normalize_query(text: str) -> str:
     fallback = clean_text(text)
     if not fallback:
         return ""
+    if fallback in TAMIL_WORDS:
+        return TAMIL_WORDS[fallback]
+    if fallback in _known_names:
+        return _known_names[fallback]
     reply = _chat(NORMALIZE_PROMPT, fallback, max_tokens=20)
     name = clean_text(reply).strip(" .")
     if name and _NAME_RE.match(name) and len(name.split()) <= 6:
+        if len(_known_names) >= MAX_KNOWN_NAMES:
+            _known_names.clear()
+        _known_names[fallback] = name
         return name
     return fallback
 

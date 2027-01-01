@@ -1,6 +1,8 @@
+import { Bell } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { getNotifications } from '../api'
+import { getUnreadCount, NOTIFICATIONS_READ } from '../api'
+import Logo from './Logo'
 import { useAuth } from '../context/AuthContext'
 import { useBasket } from '../context/BasketContext'
 
@@ -12,23 +14,31 @@ const ROLE_LINKS = {
   delivery: [['/delivery', 'Deliveries']],
 }
 
-// Bell with the unread count, refreshed when the page changes.
+const BELL_MS = 60000
+
+// Bell with the unread count: refreshed on every page change, every minute, and when all are read.
 function NotificationBell() {
   const [unread, setUnread] = useState(0)
   const { pathname } = useLocation()
   useEffect(() => {
     let cancelled = false
-    getNotifications()
-      .then((data) => !cancelled && setUnread(data.unread))
-      .catch(() => {}) // the bell is a nice-to-have; stay quiet on errors
+    const load = () =>
+      getUnreadCount()
+        .then((count) => !cancelled && setUnread(count))
+        .catch(() => {}) // the bell is a nice-to-have; stay quiet on errors
+    load()
+    const timer = setInterval(() => !document.hidden && load(), BELL_MS)
+    window.addEventListener(NOTIFICATIONS_READ, load)
     return () => {
       cancelled = true
+      clearInterval(timer)
+      window.removeEventListener(NOTIFICATIONS_READ, load)
     }
   }, [pathname])
 
   return (
     <NavLink to="/notifications" className="nav-link" aria-label={`Notifications, ${unread} unread`}>
-      🔔{unread > 0 && <span className="badge">{unread}</span>}
+      <Bell size={19} aria-hidden="true" />{unread > 0 && <span className="badge">{unread}</span>}
     </NavLink>
   )
 }
@@ -40,17 +50,18 @@ export default function NavBar() {
   const links = ROLE_LINKS[profile?.role] || [['/basket', 'Basket']]
 
   async function logOut() {
+    navigate('/') // first, or a private page sends them to the login page
     await signOut()
-    navigate('/')
   }
 
   return (
     <header className="navbar">
       <div className="navbar-inner">
         <Link to="/" className="brand">
-          <span aria-hidden="true">🛒</span> Kadai
+          <Logo /> Kadai
         </Link>
         <nav className="nav-links">
+          <NavLink to="/insights" className="nav-link">Insights</NavLink>
           {links.map(([to, label, end]) => (
             <NavLink key={to} to={to} end={end} className="nav-link">
               {label}

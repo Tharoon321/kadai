@@ -1,84 +1,109 @@
-# Deploying Kadai (free tiers)
+# Deployment
 
-Backend → **Render** (free web service). Frontend → **Netlify** (free). Database and login → **Supabase** (already set up).
-Do the steps in this order: the frontend needs the backend's URL, and the backend needs the frontend's URL.
+The API and the website run on **Render**, the database and login on **Supabase**, and **GitHub Actions** tests and deploys every change. All of it fits in free plans. The first setup takes about 30 minutes.
 
-## 0. Before you start
+Do the steps in order.
 
-1. All three SQL files have been run in Supabase (`schema.sql`, `functions.sql`, `seed.sql`, in that order). If you ran an older `functions.sql`, run the current one again.
-2. Put the project on GitHub (a private repo is fine). Render and Netlify both deploy from GitHub.
-   - Check that `git status` doesn't list any `.env` file. They are in `.gitignore`, and they must never be pushed.
-3. Have these ready from **Supabase → Project Settings → API**: the Project URL, the `anon` key and the `service_role` key.
-4. Have your OpenRouter API key and a free model name (any model ending in `:free` at https://openrouter.ai/models).
+## 1. Supabase
 
-## 1. Backend on Render
+1. Open the project at https://supabase.com/dashboard. If it says **Paused**, choose **Restore project** and wait until it is healthy.
+2. In the **SQL Editor**, run the files:
+   - **New project:** `schema.sql`, then `functions.sql`, then `seed.sql`.
+   - **Existing project:** only `functions.sql`. It is safe to run again, and it adds `platform_insights` for the dashboard.
+3. In **Project Settings → API**, find the Project URL, the `anon` key and the `service_role` key. You will paste them into Render.
+
+## 2. GitHub
+
+1. Create an empty repository at https://github.com/new, with no README.
+2. Check that no secrets are about to be uploaded. This should list only the two `.env.example` files:
+
+   ```bash
+   git ls-files | grep .env
+   ```
+3. Push:
+
+   ```bash
+   git remote add origin https://github.com/<your-name>/kadai.git
+   git push -u origin main
+   ```
+
+The first pipeline run starts on its own, under the repository's **Actions** tab. The three checks should pass. The deploy jobs say "not deployed", because Render isn't connected yet.
+
+## 3. Render
 
 1. Sign in at https://render.com with GitHub.
-2. Click **New → Blueprint**, pick the Kadai repo and click **Connect**. Render reads `render.yaml` from the repo root.
-   - Without the blueprint, use **New → Web Service** and set:
+2. Choose **New → Blueprint** and pick the repository. Render reads `render.yaml` and shows two services, `kadai-api` and `kadai-web`.
+3. Fill in the values it asks for:
 
-     | Setting | Value |
-     |---|---|
-     | Root Directory | `backend` |
-     | Runtime | Python |
-     | Build Command | `pip install -r requirements.txt` |
-     | Start Command | `uvicorn app.main:app --host 0.0.0.0 --port $PORT` |
-     | Health Check Path | `/health` |
-     | Instance type | Free |
-3. Fill in the environment variables Render asks for:
+   | Service | Key | Value |
+   |---|---|---|
+   | kadai-api | `SUPABASE_URL` | Project URL |
+   | kadai-api | `SUPABASE_SERVICE_ROLE_KEY` | the **service_role** key |
+   | kadai-api | `OPENROUTER_API_KEY` | your OpenRouter key |
+   | kadai-api | `OPENROUTER_MODEL` | the value in `backend/.env.example` |
+   | kadai-api | `FRONTEND_ORIGINS` | `https://kadai-web.onrender.com` |
+   | kadai-web | `VITE_API_URL` | `https://kadai-api.onrender.com` |
+   | kadai-web | `VITE_SUPABASE_URL` | Project URL |
+   | kadai-web | `VITE_SUPABASE_ANON_KEY` | the **anon** key, never service_role |
 
-   | Key | Value |
-   |---|---|
-   | `SUPABASE_URL` | your Project URL |
-   | `SUPABASE_SERVICE_ROLE_KEY` | the **service_role** key (this one stays on Render only) |
-   | `OPENROUTER_API_KEY` | your OpenRouter key |
-   | `OPENROUTER_MODEL` | e.g. `meta-llama/llama-3.3-70b-instruct:free` |
-   | `FRONTEND_ORIGINS` | leave empty for now; filled in at step 3 |
-   | `PYTHON_VERSION` | `3.11.11` (the blueprint sets it already) |
-4. Click **Apply** (or **Create Web Service**) and wait for "Live", about 2–4 minutes.
-5. Copy the URL, e.g. `https://kadai-api.onrender.com`. Open `https://kadai-api.onrender.com/health`; it should show `{"status":"ok"}`.
-6. Open `https://kadai-api.onrender.com/search?q=tomato&lat=12.84&lng=80.15`. It should list 3 shops.
+4. Apply the blueprint and wait until both services are live.
+5. **Compare the real addresses** at the top of each service page with the two you typed. If a name was taken, Render adds some letters. In that case, correct `FRONTEND_ORIGINS` and `VITE_API_URL`, then deploy both again (**Manual Deploy**). The website needs this because its settings are built into the files.
 
-The free plan sleeps after 15 minutes with no visits. The first request after that takes up to a minute, so open `/health` a minute before a demo.
+## 4. Login links
 
-## 2. Frontend on Netlify
+In **Supabase → Authentication → URL Configuration**:
 
-1. Sign in at https://app.netlify.com with GitHub.
-2. Click **Add new site → Import an existing project → GitHub**, then pick the repo.
-3. Set **Base directory** to `frontend`. Build command `npm run build` and publish directory `frontend/dist` are filled in from `frontend/netlify.toml`.
-4. Under **Environment variables**, add:
+- **Site URL:** the website address, such as `https://kadai-web.onrender.com`
+- **Redirect URLs:** the same address followed by `/**`
 
-   | Key | Value |
-   |---|---|
-   | `VITE_API_URL` | the Render URL, e.g. `https://kadai-api.onrender.com` (no trailing slash) |
-   | `VITE_SUPABASE_URL` | your Supabase Project URL |
-   | `VITE_SUPABASE_ANON_KEY` | the **anon** key (never the service_role key) |
-5. Click **Deploy** and wait for "Published". Copy the site URL, e.g. `https://kadai-chennai.netlify.app`. You can rename the site under **Site configuration → Change site name**.
+Without this, the confirmation email sends new users to localhost.
 
-## 3. Connect the two
+## 5. Connect GitHub Actions to Render
 
-1. **Render → kadai-api → Environment**: set `FRONTEND_ORIGINS` to the Netlify URL, e.g. `https://kadai-chennai.netlify.app` (no trailing slash; separate several with commas). Save, and Render restarts the backend.
-2. **Supabase → Authentication → URL Configuration**:
-   - set **Site URL** to the Netlify URL;
-   - add `https://kadai-chennai.netlify.app/**` under **Redirect URLs**.
+1. In Render, open each service, go to **Settings → Deploy Hook**, and copy the URL. Treat it like a password.
+2. In GitHub, go to **Settings → Secrets and variables → Actions** and add:
 
-   This makes the sign-up confirmation email link open your site instead of localhost.
+   | Tab | Name | Value |
+   |---|---|---|
+   | Secrets | `RENDER_API_DEPLOY_HOOK` | the deploy hook of kadai-api |
+   | Secrets | `RENDER_WEB_DEPLOY_HOOK` | the deploy hook of kadai-web |
+   | Variables | `API_URL` | `https://kadai-api.onrender.com` |
+   | Variables | `WEB_URL` | `https://kadai-web.onrender.com` |
 
-## 4. Check the live site
+3. Go to **Actions → CI/CD → Run workflow**. The two deploy jobs should finish with "is live".
 
-1. The home page loads. Search "tomato" shows results and a map.
-2. Refresh the page on `/search?q=tomato`. It should still load, not 404 (that's what `netlify.toml` fixes).
-3. Sign up as a customer, confirm the email, log in and place a pickup order at Annai Kirana Stores (open 7 AM – 10 PM).
-4. Log in as the shopkeeper and admin accounts and open `/shop` and `/admin`.
+From now on, every push to `main` that passes the checks goes online by itself.
+
+**Recommended:** in **Settings → Rules**, require the three checks before merging to `main`.
+
+**Status badge:** put this at the top of `README.md`:
+
+```markdown
+![CI/CD](https://github.com/<your-name>/kadai/actions/workflows/ci-cd.yml/badge.svg)
+```
+
+## 6. Check the live site
+
+1. `<API address>/health/ready` shows `{"status":"ready"}`.
+2. Searching "tomato" on the website shows shops and a map.
+3. Refreshing `/search?q=tomato` still works, with no 404.
+4. `/insights` shows ten shops in 3D.
+5. Sign up, confirm by email, log in, and place a pickup order at a shop that is open.
+
+## Going back to an earlier version
+
+In Render, open the service, choose an earlier deploy under **Events**, and select **Rollback**. Then revert the commit in git as well, or the next push brings the problem back. SQL changes are not rolled back: run the earlier version of the file.
 
 ## Troubleshooting
 
-| Problem | Fix |
+| Problem | Cause and fix |
 |---|---|
-| Browser console says "blocked by CORS policy" | `FRONTEND_ORIGINS` on Render must match the Netlify URL exactly: `https://`, no trailing `/`. |
-| "Can't reach Kadai right now" | The Render service is waking up; wait a minute. Otherwise check `VITE_API_URL` and redeploy Netlify (VITE_ values are baked in at build time). |
-| 404 when refreshing a page | Base directory must be `frontend` so Netlify finds `netlify.toml`. |
-| Confirmation email opens localhost | Set the Supabase Site URL (step 3.2). |
-| Render build fails on Python | Make sure `PYTHON_VERSION` is `3.11.11` and Root Directory is `backend`. |
-| Search returns 500 | Check Render's **Logs**; usually a wrong `SUPABASE_URL` or service role key, or `functions.sql` not run. |
-| AI features don't change anything | The app falls back to plain text without OpenRouter. Check `OPENROUTER_API_KEY` and that the model name still exists. |
+| "The database is not reachable right now" | Supabase is paused. Restore it in the dashboard (step 1). |
+| The first request takes about a minute | The free API was asleep. It stays awake while it has visitors. |
+| "blocked by CORS policy" in the browser console | `FRONTEND_ORIGINS` must match the website address exactly: `https://`, and no `/` at the end. |
+| "Can't reach Kadai right now" | The API is waking up, or `VITE_API_URL` is wrong. After changing it, deploy the website again. |
+| Only the dashboard fails, with a 500 | `functions.sql` in Supabase is an older version. Run it again. |
+| The deploy job says "not live" | The build failed or is slow. Look at the service's logs in Render. |
+| The deploy job says "HTTP 401" or "HTTP 404" | The deploy hook secret is wrong. Copy it from Render again. |
+| The confirmation email opens localhost | Set the Site URL (step 4). |
+| AI features change nothing | The daily free limit is used up, or the model no longer exists. The app keeps working without it. |

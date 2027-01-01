@@ -141,7 +141,7 @@ erDiagram
 | profiles – delivery_partners | 1 : 0..1 | Only users with role `delivery` get a row (enforced by a role-check trigger). |
 | orders – deliveries | 1 : 0..1 | `UNIQUE (order_id)`: only app-delivery orders get a delivery row. |
 
-## Keys and constraints worth pointing out
+## Keys and constraints
 
 - **Composite primary key:** `order_items (order_id, product_id)`, so no JSON for order lines.
 - **Composite foreign keys** check that a complaint's product belongs to the same store, and a penalty's complaint is about the same store: `complaints (product_id, store_id) -> products` and `penalties (complaint_id, store_id) -> complaints`. They use `ON DELETE SET NULL (product_id)` / `(complaint_id)`, so only that one column is cleared.

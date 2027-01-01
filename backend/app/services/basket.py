@@ -48,6 +48,21 @@ def compare_stores(rows: list[dict]) -> list[dict]:
     return rank_stores([store_summary(row) for row in rows])
 
 
+def retry_names(cleaned: list[str], typed: list[str], stores: list[dict]) -> list[str] | None:
+    """Names for a second comparison, or None if there's nothing to retry.
+
+    An item the AI renamed that no shop has (e.g. "onion" wrongly turned into
+    "vengayam") goes back to what the customer typed. Same idea as search,
+    which retries with the raw text when the cleaned name finds nothing.
+    """
+    def found_somewhere(name: str) -> bool:
+        return any(name not in store["items_missing"] for store in stores)
+
+    retry = [raw if raw and raw != name and not found_somewhere(name) else name
+             for name, raw in zip(cleaned, typed, strict=True)]
+    return retry if retry != cleaned else None
+
+
 def best_store_facts(stores: list[dict]) -> dict | None:
     """The facts about the best store that an explanation may mention. None if no stores."""
     if not stores:

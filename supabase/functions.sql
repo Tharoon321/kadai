@@ -211,6 +211,28 @@ as $$
 $$;
 
 
+-- A delivery partner's duty status and saved position as lat/lng, for the API.
+-- lat and lng are null until the partner saves a location.
+create or replace function get_partner(p_partner_id uuid)
+returns table (
+  partner_id   uuid,
+  is_available boolean,
+  lat          double precision,
+  lng          double precision
+)
+language sql
+stable
+set search_path = public, extensions
+as $$
+  select dp.partner_id,
+         dp.is_available,
+         st_y(dp.location::geometry),
+         st_x(dp.location::geometry)
+  from delivery_partners dp
+  where dp.partner_id = p_partner_id;
+$$;
+
+
 -- =====================================================================
 -- search_nearby: products matching a search, in visible stores within
 -- the radius. Typos still match through pg_trgm.
@@ -884,4 +906,107 @@ begin
 
   return v_penalty_id;
 end;
+$$;
+
+
+-- =====================================================================
+-- platform_insights: everything the public Insights dashboard shows, in
+-- one call, so all the maths stays in SQL.
+--   totals      platform-wide counts
+--   stores      one entry per visible store: position relative to
+--               (p_lat, p_lng) in km, stock, and how many items it sells
+--               at the lowest price
+--   price_gaps  the items whose price differs most between shops
+-- Only public facts are returned: no wallets, owners, customers or
+-- per-store order counts.
+-- =====================================================================
+create or replace function platform_insights(
+  p_lat double precision default 12.8406,   -- VIT Chennai
+  p_lng double precision default 80.1534
+)
+returns jsonb
+language sql
+stable
+set search_path = public, extensions
+as $$
+  with centre as (
+    select st_setsrid(st_makepoint(p_lng, p_lat), 4326)::geography as here
+  ),
+  shops as (
+    select s.store_id, s.name, s.address, s.location,
+           st_y(s.location::geometry) as lat,
+           st_x(s.location::geometry) as lng,
+           is_open_now(s.open_time, s.close_time) as is_open
+    from stores s
+    where is_store_visible(s.status, s.suspended_until)
+  ),
+  -- every in-stock listing, next to the lowest and highest price of the
+  -- same item and pack size across all shops (window functions)
+  listings as (
+    select p.store_id, p.name_normalized, p.unit, p.price, p.quantity,
+           min(p.price) over same_item as lowest,
+           max(p.price) over same_item as highest,
+           count(*)     over same_item as shop_count
+    from products p
+    join shops using (store_id)
+    where p.quantity > 0
+    window same_item as (partition by p.name_normalized, p.unit)
+  ),
+  per_store as (
+    select store_id,
+           count(*)                                                  as products,
+           sum(quantity)                                             as stock_units,
+           count(*) filter (where shop_count > 1 and price = lowest) as best_prices
+    from listings
+    group by store_id
+  ),
+  compared as (
+    select name_normalized, unit, shop_count, lowest, highest,
+           round((highest - lowest) / lowest * 100, 1) as gap_percent
+    from listings
+    where shop_count > 1
+    group by name_normalized, unit, shop_count, lowest, highest
+  )
+  select jsonb_build_object(
+    'totals', jsonb_build_object(
+      'stores',           (select count(*) from shops),
+      'open_now',         (select count(*) from shops where is_open),
+      'products',         (select count(*) from listings),
+      'stock_units',      (select coalesce(sum(quantity), 0) from listings),
+      'compared_items',   (select count(*) from compared),
+      'average_gap',      (select coalesce(round(avg(gap_percent), 1), 0) from compared),
+      'orders',           (select count(*) from orders where status <> 'cancelled'),
+      'price_changes',    (select count(*) from price_history),
+      'partners_on_duty', (select count(*) from delivery_partners where is_available)
+    ),
+    'stores', (
+      select coalesce(jsonb_agg(jsonb_build_object(
+               'store_id',    s.store_id,
+               'name',        s.name,
+               'address',     s.address,
+               'is_open',     s.is_open,
+               'distance_km', round((st_distance(s.location, c.here) / 1000)::numeric, 2),
+               -- offsets for drawing a to-scale map: east and north are positive
+               'east_km',  round((sign(s.lng - p_lng) * st_distance(
+                             c.here, st_setsrid(st_makepoint(s.lng, p_lat), 4326)::geography) / 1000)::numeric, 3),
+               'north_km', round((sign(s.lat - p_lat) * st_distance(
+                             c.here, st_setsrid(st_makepoint(p_lng, s.lat), 4326)::geography) / 1000)::numeric, 3),
+               'products',    coalesce(ps.products, 0),
+               'stock_units', coalesce(ps.stock_units, 0),
+               'best_prices', coalesce(ps.best_prices, 0)) order by s.store_id), '[]'::jsonb)
+      from shops s
+      cross join centre c
+      left join per_store ps using (store_id)
+    ),
+    'price_gaps', (
+      select coalesce(jsonb_agg(to_jsonb(g) order by g.gap_percent desc, g.name), '[]'::jsonb)
+      from (
+        select name_normalized as name, unit, shop_count, lowest, highest, gap_percent
+        from compared
+        where highest > lowest
+        order by gap_percent desc, name_normalized
+        limit 8
+      ) g
+    )
+  );
 $$;

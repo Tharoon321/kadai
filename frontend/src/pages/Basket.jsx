@@ -1,7 +1,9 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Lightbulb } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { compareBasket, placeOrder } from '../api'
 import DeliveryModePicker from '../components/DeliveryModePicker'
+import LoadError from '../components/LoadError'
 import LocationBar from '../components/LocationBar'
 import OpenTag from '../components/OpenTag'
 import QtyStepper from '../components/QtyStepper'
@@ -9,9 +11,8 @@ import StatusMessage from '../components/StatusMessage'
 import { useAuth } from '../context/AuthContext'
 import { useBasket } from '../context/BasketContext'
 import { useLocationPlace } from '../context/LocationContext'
+import { RADII_KM } from '../constants'
 import { km, rupees } from '../format'
-
-const RADII = [2, 5, 10, 20]
 
 export default function Basket() {
   const basket = useBasket()
@@ -30,9 +31,13 @@ export default function Basket() {
   const [placing, setPlacing] = useState(false)
   const [orderError, setOrderError] = useState('')
 
-  // Any change to the list or place makes an old comparison wrong.
+  // Any change to the list or place makes an old comparison wrong, even one still loading.
+  const latestCompare = useRef(0)
   const basketKey = JSON.stringify(basket.items)
   useEffect(() => {
+    latestCompare.current += 1
+    setComparing(false)
+    setError(null)
     setResult(null)
     setOrderStore(null)
   }, [basketKey, radiusKm, place.lat, place.lng])
@@ -44,14 +49,16 @@ export default function Basket() {
   }
 
   async function compare() {
+    const request = ++latestCompare.current
     setComparing(true)
     setError(null)
     try {
-      setResult(await compareBasket({ items: basket.items, lat: place.lat, lng: place.lng, radiusKm }))
+      const compared = await compareBasket({ items: basket.items, lat: place.lat, lng: place.lng, radiusKm })
+      if (request === latestCompare.current) setResult(compared)
     } catch (err) {
-      setError(err)
+      if (request === latestCompare.current) setError(err)
     } finally {
-      setComparing(false)
+      if (request === latestCompare.current) setComparing(false)
     }
   }
 
@@ -103,7 +110,7 @@ export default function Basket() {
             <label className="radius">
               Shops within
               <select value={radiusKm} onChange={(e) => setRadiusKm(Number(e.target.value))}>
-                {RADII.map((r) => <option key={r} value={r}>{r} km</option>)}
+                {RADII_KM.map((r) => <option key={r} value={r}>{r} km</option>)}
               </select>
             </label>
             <button type="button" className="button primary" onClick={compare} disabled={comparing}>
@@ -115,11 +122,7 @@ export default function Basket() {
       )}
 
       {comparing && <StatusMessage type="loading" title="Checking every nearby shop…" />}
-      {error && !comparing && (
-        <StatusMessage type="error" title="Couldn't compare shops" action={<button type="button" className="button" onClick={compare}>Try again</button>}>
-          {error.message}
-        </StatusMessage>
-      )}
+      {error && !comparing && <LoadError title="Couldn't compare shops" error={error} onRetry={compare} />}
 
       {result && !comparing && (
         result.stores.length === 0 ? (
@@ -129,7 +132,7 @@ export default function Basket() {
         ) : (
           <section className="compare">
             <div className="ai-note">
-              <span aria-hidden="true">💡</span>
+              <Lightbulb size={20} className="icon" aria-hidden="true" />
               <p>{result.explanation}</p>
             </div>
 

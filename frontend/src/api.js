@@ -58,6 +58,9 @@ async function request(path, { method = 'GET', body, params } = {}) {
 // ---------- account ----------
 export const getMe = () => request('/me')
 
+// ---------- market dashboard ----------
+export const getInsights = () => request('/insights')
+
 // ---------- search and stores ----------
 export const searchProducts = ({ q, lat, lng, radiusKm = 5, sortBy = 'distance' }) =>
   request('/search', { params: { q, lat, lng, radius_km: radiusKm, sort_by: sortBy } })
@@ -109,7 +112,13 @@ export const myComplaints = () => request('/complaints/mine')
 
 // ---------- notifications ----------
 export const getNotifications = () => request('/notifications')
-export const markAllNotificationsRead = () => request('/notifications/read-all', { method: 'PUT' })
+export const getUnreadCount = () => request('/notifications?limit=0').then((data) => data.unread)
+// Tells the bell in the menu to count again.
+export const NOTIFICATIONS_READ = 'kadai:notifications-read'
+export async function markAllNotificationsRead() {
+  await request('/notifications/read-all', { method: 'PUT' })
+  window.dispatchEvent(new Event(NOTIFICATIONS_READ))
+}
 
 // ---------- shopkeeper ----------
 // store: { name, phone, address, lat, lng, open_time, close_time }

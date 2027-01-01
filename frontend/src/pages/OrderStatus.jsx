@@ -1,9 +1,11 @@
+import { Bike, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { changeOrderStatus, getOrder } from '../api'
+import OrderItems from '../components/OrderItems'
 import StatusMessage from '../components/StatusMessage'
 import StatusTracker from '../components/StatusTracker'
-import { MODE_LABELS, dateTime, isFinished, rupees, words } from '../format'
+import { MODE_LABELS, dateTime, isFinished, words } from '../format'
 
 const POLL_MS = 10000
 const STOP_ON = [401, 403, 404] // no point retrying these
@@ -99,12 +101,12 @@ export default function OrderStatus() {
           </div>
         )}
         {order.delivery_mode === 'store_delivery' && !finished && (
-          <p className="info">🛵 The shop delivers this order. Questions? <a href={`tel:${order.call_store}`}>Call {order.call_store}</a></p>
+          <p className="info"><Bike size={18} className="icon" aria-hidden="true" /> The shop delivers this order. Questions? <a href={`tel:${order.call_store}`}>Call {order.call_store}</a></p>
         )}
         {order.delivery_mode === 'app_delivery' && !finished && (
           partner
-            ? <p className="info">🛵 {partner.full_name} is your delivery partner{partner.phone && <> · <a href={`tel:${partner.phone}`}>{partner.phone}</a></>}</p>
-            : <p className="info">🔎 Finding a delivery partner near the shop…</p>
+            ? <p className="info"><Bike size={18} className="icon" aria-hidden="true" /> {partner.full_name} is your delivery partner{partner.phone && <> · <a href={`tel:${partner.phone}`}>{partner.phone}</a></>}</p>
+            : <p className="info"><Search size={16} className="icon" aria-hidden="true" /> Finding a delivery partner near the shop…</p>
         )}
 
         {!finished && (
@@ -117,22 +119,7 @@ export default function OrderStatus() {
 
       <section className="card">
         <h2>Items</h2>
-        <table className="items-table">
-          <tbody>
-            {order.items.map((item) => (
-              <tr key={item.product_id}>
-                <td>{item.qty} × {item.name} <span className="muted">({item.unit})</span></td>
-                <td className="num">{rupees(item.line_total)}</td>
-              </tr>
-            ))}
-          </tbody>
-          <tfoot>
-            <tr>
-              <th>Total</th>
-              <th className="num">{rupees(order.total_amount)}</th>
-            </tr>
-          </tfoot>
-        </table>
+        <OrderItems order={order} />
         {finished && order.status !== 'cancelled' && (
           <p className="muted small">
             Charged a different price?{' '}

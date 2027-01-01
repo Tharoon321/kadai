@@ -14,6 +14,7 @@ from app.routes.stores import fetch_stores
 from app.services.penalties import describe, penalty_plan, suggested_penalty
 
 ADMIN = require_role("admin")
+STORE_FIELDS = ("store_id", "name", "status", "suspended_until", "wallet_balance")
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(ADMIN)])
 
 
@@ -149,7 +150,7 @@ def apply_penalty(body: PenaltyIn, admin: dict = Depends(ADMIN), db=Depends(get_
         "applied": {**plan, "label": describe(plan)},
         "suggested": suggested,
         "overridden": suggested is None or plan["type"] != suggested["type"],
-        "store": {key: store[key] for key in ("store_id", "name", "status", "suspended_until", "wallet_balance")},
+        "store": {key: store[key] for key in STORE_FIELDS},
     }
 
 
@@ -159,8 +160,7 @@ def store_overview(status: Literal["active", "warned", "suspended", "blocked", "
     """Stores with status, wallet, complaint count and suggested penalty. Most complaints first."""
     stores = [s for s in fetch_stores(db) if status == "all" or s["status"] == status]
     counts = _complaint_counts(db, [s["store_id"] for s in stores])
-    rows = [{**{key: s[key] for key in ("store_id", "name", "status", "suspended_until", "wallet_balance",
-                                         "is_visible")},
+    rows = [{**{key: s[key] for key in (*STORE_FIELDS, "is_visible")},
              "approved_last_90_days": counts.get(s["store_id"], 0),
              "suggested_penalty": suggested_penalty(counts.get(s["store_id"], 0))}
             for s in stores]
@@ -172,4 +172,4 @@ def reinstate_store(store_id: int, db=Depends(get_db)):
     """Make a warned, suspended or blocked store active again (the unblock button)."""
     db.rpc("reinstate_store", {"p_store_id": store_id}).execute()
     store = fetch_stores(db, store_id=store_id)[0]
-    return {key: store[key] for key in ("store_id", "name", "status", "suspended_until", "wallet_balance")}
+    return {key: store[key] for key in STORE_FIELDS}

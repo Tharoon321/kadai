@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { myOrders } from '../api'
+import LoadError from '../components/LoadError'
 import StatusMessage from '../components/StatusMessage'
 import { MODE_LABELS, dateTime, rupees, words } from '../format'
 import { useApi } from '../useApi'
@@ -11,11 +12,7 @@ export default function MyOrders() {
     <div className="page narrow">
       <h1>My orders</h1>
       {loading && <StatusMessage type="loading" title="Loading your orders…" />}
-      {error && (
-        <StatusMessage type="error" title="Couldn't load your orders" action={<button type="button" className="button" onClick={retry}>Try again</button>}>
-          {error.message}
-        </StatusMessage>
-      )}
+      {error && <LoadError title="Couldn't load your orders" error={error} onRetry={retry} />}
       {data && data.length === 0 && (
         <StatusMessage type="empty" title="No orders yet" action={<Link to="/" className="button">Find something</Link>}>
           Orders you place will show up here.

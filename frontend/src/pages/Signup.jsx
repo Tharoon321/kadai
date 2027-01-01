@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import StatusMessage from '../components/StatusMessage'
 import { homeFor, useAuth } from '../context/AuthContext'
-import { safeNext } from './Login'
+import { safeNext } from '../safeNext'
 
 // Admin accounts are never offered here; they are set up in SQL.
 const ROLES = [

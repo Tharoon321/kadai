@@ -7,10 +7,10 @@ import re
 
 # Every spelling we accept for a unit, mapped to the unit the database stores.
 UNIT_WORDS = {
-    "kg": "kg", "kgs": "kg", "kilo": "kg", "kilos": "kg",
+    "kg": "kg", "kgs": "kg", "kilo": "kg", "kilos": "kg", "kilogram": "kg", "kilograms": "kg",
     "g": "g", "gm": "g", "gms": "g", "gram": "g", "grams": "g",
     "l": "l", "ltr": "l", "ltrs": "l", "litre": "l", "litres": "l", "liter": "l", "liters": "l",
-    "ml": "ml",
+    "ml": "ml", "millilitre": "ml", "millilitres": "ml", "milliliter": "ml", "milliliters": "ml",
     "pc": "pc", "pcs": "pc", "piece": "pc", "pieces": "pc",
     "pack": "pack", "packs": "pack", "packet": "pack", "packets": "pack",
     "strip": "strip", "strips": "strip",
@@ -36,8 +36,20 @@ STOCK_RE = re.compile(
 )
 FILLER_RE = re.compile(r"\b(?:for|at|each|per|price|rate|only)\b|[@/:=\-]")
 
-# Same rule as the CHECK on products.unit
-DB_UNIT_RE = re.compile(r"^[0-9]+(\.[0-9]+)? (kg|g|l|ml|pc|pack|strip|dozen|m)$")
+# Same rule as the CHECK on products.unit, and the amount must be above 0
+UNIT_PATTERN = r"^([0-9]*[1-9][0-9]*(\.[0-9]+)?|0+\.[0-9]*[1-9][0-9]*) (kg|g|l|ml|pc|pack|strip|dozen|m)$"
+
+
+# Everyday Tamil words, so common searches work without the AI and don't use up its daily limit.
+TAMIL_WORDS = {
+    "thakkali": "tomato", "தக்காளி": "tomato", "vengayam": "onion", "வெங்காயம்": "onion",
+    "paal": "milk", "பால்": "milk", "thayir": "curd", "தயிர்": "curd", "arisi": "rice", "அரிசி": "rice",
+    "muttai": "eggs", "முட்டை": "eggs", "sakkarai": "sugar", "சர்க்கரை": "sugar", "uppu": "salt", "உப்பு": "salt",
+    "urulaikizhangu": "potato", "உருளைக்கிழங்கு": "potato", "kathirikkai": "brinjal", "கத்திரிக்காய்": "brinjal",
+    "vendakkai": "ladies finger", "வெண்டைக்காய்": "ladies finger", "murungakkai": "drumstick",
+    "vellarikkai": "cucumber", "thengai": "coconut", "தேங்காய்": "coconut", "kothamalli": "coriander leaves",
+    "karuveppilai": "curry leaves", "ulundhu": "urad dal",
+}
 
 
 def clean_text(text: str | None) -> str:
@@ -98,6 +110,22 @@ def parse_listing(text: str) -> dict:
     }
 
 
+def _single_number(value) -> float:
+    """A number, or a string holding exactly one number ("280rs", "₹1,200", "10 bags").
+
+    Only reads digits; never calculates. Raises ValueError otherwise.
+    """
+    if isinstance(value, bool):
+        raise ValueError("not a number")
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        numbers = re.findall(r"\d+(?:\.\d+)?", value.replace(",", ""))
+        if len(numbers) == 1:
+            return float(numbers[0])
+    raise ValueError("not a single number")
+
+
 def validate_listing(data: object) -> dict:
     """Check a listing the LLM returned. Raises ValueError if anything is missing or wrong."""
     if not isinstance(data, dict):
@@ -108,13 +136,13 @@ def validate_listing(data: object) -> dict:
         raise ValueError("bad name")
 
     unit = normalize_unit(str(data.get("unit") or ""))
-    if unit is None or not DB_UNIT_RE.match(unit):
+    if unit is None or not re.match(UNIT_PATTERN, unit):
         raise ValueError("bad unit")
 
     try:
-        price = float(data.get("price"))
-        quantity_value = float(data.get("quantity"))
-    except (TypeError, ValueError):
+        price = _single_number(data.get("price"))
+        quantity_value = _single_number(data.get("quantity"))
+    except ValueError:
         raise ValueError("price or quantity is not a number") from None
     if not 0 < price <= 1_000_000:
         raise ValueError("price out of range")

@@ -12,6 +12,7 @@ def test_clean_text():
 
 @pytest.mark.parametrize("text, expected", [
     ("5kg", "5 kg"), ("500 Grams", "500 g"), ("1 Pcs", "1 pc"),
+    ("1 kilogram", "1 kg"), ("500 millilitres", "500 ml"),
     ("1.50 ltr", "1.5 l"), ("2 packets", "2 pack"), ("5 bags", None), ("kg", None),
 ])
 def test_normalize_unit(text, expected):
@@ -43,8 +44,22 @@ def test_validate_listing_cleans_good_data():
         "name": "ponni rice", "unit": "5 kg", "price": 280.0, "quantity": 10}
 
 
+@pytest.mark.parametrize("price, quantity", [
+    ("280rs", "10 bags"), ("rs 280", "10"), ("₹280", 10), (280, "10 nos"), ("Rs.280.00", "10 packets"),
+])
+def test_validate_listing_reads_numbers_written_with_units(price, quantity):
+    result = validate_listing({"name": "ponni rice", "unit": "5 kg", "price": price, "quantity": quantity})
+    assert (result["price"], result["quantity"]) == (280.0, 10)
+
+
+def test_validate_listing_reads_thousands_separator():
+    assert validate_listing({"name": "rice bag", "unit": "25 kg", "price": "₹1,200", "quantity": 4})["price"] == 1200.0
+
+
 @pytest.mark.parametrize("data", [
     "not a dict",
+    {"name": "rice", "unit": "1 kg", "price": "280 or 300", "quantity": 1},  # two numbers: don't guess
+    {"name": "rice", "unit": "1 kg", "price": True, "quantity": 1},
     {"name": "", "unit": "1 kg", "price": 10, "quantity": 1},
     {"name": "rice", "unit": "1 sack", "price": 10, "quantity": 1},
     {"name": "rice", "unit": "1 kg", "price": 0, "quantity": 1},

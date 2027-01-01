@@ -1,3 +1,4 @@
+import { ChartColumn, Flag, Package, ShoppingBasket } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import LocationBar from '../components/LocationBar'
 import SearchBox from '../components/SearchBox'
@@ -26,20 +27,25 @@ export default function Home() {
       </section>
 
       <section className="features">
+        <Link to="/insights" className="card feature">
+          <ChartColumn className="feature-icon" size={26} aria-hidden="true" />
+          <strong>See the market in 3D</strong>
+          <span className="muted">Every shop around campus, and who has the best prices.</span>
+        </Link>
         <Link to="/basket" className="card feature">
-          <span className="feature-icon" aria-hidden="true">🧺</span>
+          <ShoppingBasket className="feature-icon" size={26} aria-hidden="true" />
           <strong>Compare a whole basket</strong>
           <span className="muted">
             {items.length ? `${items.length} item${items.length > 1 ? 's' : ''} in your basket` : 'Add items from search, then see which shop is cheapest.'}
           </span>
         </Link>
         <Link to="/orders" className="card feature">
-          <span className="feature-icon" aria-hidden="true">📦</span>
+          <Package className="feature-icon" size={26} aria-hidden="true" />
           <strong>Track your orders</strong>
           <span className="muted">Live status for pickup and delivery.</span>
         </Link>
         <div className="card feature">
-          <span className="feature-icon" aria-hidden="true">🚩</span>
+          <Flag className="feature-icon" size={26} aria-hidden="true" />
           <strong>Report a wrong price</strong>
           <span className="muted">Charged more than Kadai showed? Tap “Report price” on any product.</span>
         </div>

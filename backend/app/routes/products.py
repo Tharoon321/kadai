@@ -8,11 +8,9 @@ from pydantic import BaseModel, Field
 from app.ai import normalize_query, parse_shopkeeper_input
 from app.auth import check_store_owner, require_role
 from app.db import get_db
-from app.services.text import clean_text
+from app.services.text import UNIT_PATTERN, clean_text
 
 router = APIRouter(tags=["products"])
-
-UNIT_PATTERN = r"^[0-9]+(\.[0-9]+)? (kg|g|l|ml|pc|pack|strip|dozen|m)$"  # same as the DB CHECK
 
 
 class ParseIn(BaseModel):
@@ -87,7 +85,7 @@ def delete_product(product_id: int, user: dict = Depends(require_role("shopkeepe
     try:
         db.table("products").delete().eq("product_id", product_id).execute()
     except APIError as exc:
-        if exc.code == "23503":  # still referenced by order_items
+        if exc.code in ("23503", "23001"):  # still in order_items (23001 from Postgres 18)
             raise HTTPException(409, "This product is in past orders. Set its quantity to 0 instead.") from None
         raise
     return Response(status_code=204)

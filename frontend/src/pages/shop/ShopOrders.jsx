@@ -1,9 +1,13 @@
+import { Bike, User } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { assignPartner, changeOrderStatus, getOrder, myOrders } from '../../api'
+import LoadError from '../../components/LoadError'
+import OrderItems from '../../components/OrderItems'
 import StatusMessage from '../../components/StatusMessage'
 import StatusTracker from '../../components/StatusTracker'
 import { MODE_LABELS, dateTime, isFinished, rupees, words } from '../../format'
+import { usePolling } from '../../usePolling'
 import StoreSwitcher from './StoreSwitcher'
 import { useShopStores } from './useShopStores'
 
@@ -76,25 +80,15 @@ function OrderCard({ summary, onChanged }) {
       {open && order && (
         <div className="order-detail">
           <StatusTracker mode={order.delivery_mode} status={order.status} />
-          <table className="items-table">
-            <tbody>
-              {order.items.map((item) => (
-                <tr key={item.product_id}>
-                  <td>{item.qty} × {item.name} <span className="muted">({item.unit})</span></td>
-                  <td className="num">{rupees(item.line_total)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot><tr><th>Total</th><th className="num">{rupees(order.total_amount)}</th></tr></tfoot>
-          </table>
+          <OrderItems order={order} />
           {order.customer && (
             <p className="info">
-              👤 {order.customer.full_name}
+              <User size={16} className="icon" aria-hidden="true" /> {order.customer.full_name}
               {order.customer.phone && <> · <a href={`tel:${order.customer.phone}`}>{order.customer.phone}</a></>}
             </p>
           )}
           {order.delivery_mode === 'app_delivery' && order.delivery?.partner && (
-            <p className="muted small">🛵 Partner: {order.delivery.partner.full_name}{order.delivery.partner.phone && ` · ${order.delivery.partner.phone}`}</p>
+            <p className="muted small"><Bike size={16} className="icon" aria-hidden="true" /> Partner: {order.delivery.partner.full_name}{order.delivery.partner.phone && ` · ${order.delivery.partner.phone}`}</p>
           )}
           {needsPartner && (
             <div className="warning">
@@ -151,35 +145,11 @@ function OrderCard({ summary, onChanged }) {
 
 export default function ShopOrders() {
   const shop = useShopStores()
-  const [orders, setOrders] = useState(null)
-  const [error, setError] = useState(null)
+  const { data: orders, error, reload } = usePolling(myOrders, POLL_MS)
   const [tab, setTab] = useState('active')
-  const [tick, setTick] = useState(0)
-
-  // Load now and every 20 seconds so new orders appear on their own.
-  useEffect(() => {
-    let stopped = false
-    let timer
-    async function load() {
-      try {
-        const rows = await myOrders()
-        if (!stopped) {
-          setOrders(rows)
-          setError(null)
-        }
-      } catch (err) {
-        if (!stopped) setError(err)
-      }
-      if (!stopped) timer = setTimeout(load, POLL_MS)
-    }
-    load()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-    }
-  }, [tick])
 
   if (shop.loading) return <div className="page"><StatusMessage type="loading" title="Loading your shop…" /></div>
+  if (shop.error) return <div className="page narrow"><LoadError title="Couldn't load your shop" error={shop.error} onRetry={shop.reload} /></div>
   if (!shop.store) {
     return <div className="page narrow"><StatusMessage type="empty" title="Register your shop first" action={<Link to="/shop" className="button primary">Register shop</Link>} /></div>
   }
@@ -201,18 +171,14 @@ export default function ShopOrders() {
       <p className="muted small">New orders appear here on their own every 20 seconds.</p>
 
       {!orders && !error && <StatusMessage type="loading" title="Loading orders…" />}
-      {error && (
-        <StatusMessage type="error" title="Couldn't load orders" action={<button type="button" className="button" onClick={() => setTick((n) => n + 1)}>Try again</button>}>
-          {error.message}
-        </StatusMessage>
-      )}
+      {error && <LoadError title="Couldn't load orders" error={error} onRetry={reload} />}
       {orders && shown.length === 0 && (
         <StatusMessage type="empty" title={tab === 'active' ? 'No orders waiting' : 'No finished orders yet'}>
           {tab === 'active' && 'You will also get a notification when a new order comes in.'}
         </StatusMessage>
       )}
       <ul className="order-list">
-        {shown.map((o) => <OrderCard key={o.order_id} summary={o} onChanged={() => setTick((n) => n + 1)} />)}
+        {shown.map((o) => <OrderCard key={o.order_id} summary={o} onChanged={reload} />)}
       </ul>
     </div>
   )
