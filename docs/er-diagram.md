@@ -1,6 +1,6 @@
 # Kadai — ER diagram
 
-All 11 tables in `supabase/schema.sql`, plus Supabase's own `auth.users` that `profiles` hangs off.
+All 14 tables (11 in `supabase/schema.sql`, 3 for online apps in `supabase/online.sql`), plus Supabase's own `auth.users` that `profiles` hangs off.
 GitHub, VS Code (with a Mermaid extension) and https://mermaid.live render the diagram below.
 
 ```mermaid
@@ -24,6 +24,9 @@ erDiagram
     ORDERS ||--o| DELIVERIES : "delivered by"
     DELIVERY_PARTNERS |o--o{ DELIVERIES : "carries"
     PROFILES ||--o{ NOTIFICATIONS : "receives"
+    ONLINE_PLATFORMS ||--o{ ONLINE_PRODUCTS : "sells"
+    ONLINE_PRODUCTS ||--o{ ONLINE_PRICES : "price seen"
+    PROFILES |o--o{ ONLINE_PRICES : "adds (customer)"
 
     AUTH_USERS {
         uuid id PK "managed by Supabase Auth"
@@ -127,6 +130,32 @@ erDiagram
         boolean is_read
         timestamptz created_at
     }
+    ONLINE_PLATFORMS {
+        bigint platform_id PK
+        text name UK "e.g. Zepto"
+        text search_url "{q} is the product name"
+        numeric delivery_fee
+        numeric free_delivery_above "NULL: never free"
+        numeric handling_fee
+        numeric min_order
+        integer eta_minutes
+        boolean is_active
+    }
+    ONLINE_PRODUCTS {
+        bigint online_product_id PK
+        bigint platform_id FK "-> online_platforms"
+        text name_raw
+        text name_normalized "UNIQUE with platform and unit"
+        text unit "same format as products"
+    }
+    ONLINE_PRICES {
+        bigint price_id PK
+        bigint online_product_id FK "-> online_products"
+        numeric price "> 0"
+        text source "sample | customer"
+        uuid reported_by FK "-> profiles, only for customer prices"
+        timestamptz created_at
+    }
 ```
 
 ## Reading the diagram
@@ -138,6 +167,7 @@ erDiagram
 | stores – products | 1 : many | Each listing belongs to one shop. |
 | orders – products | many : many | Resolved by `order_items` (composite PK `order_id, product_id`). |
 | complaints – penalties | 0..1 : 0..1 | `UNIQUE (complaint_id)`: a complaint leads to at most one penalty; an admin can also penalise without one. |
+| online_products – online_prices | 1 : many | Prices are only added, never changed, so history is kept; a view picks the current one. |
 | profiles – delivery_partners | 1 : 0..1 | Only users with role `delivery` get a row (enforced by a role-check trigger). |
 | orders – deliveries | 1 : 0..1 | `UNIQUE (order_id)`: only app-delivery orders get a delivery row. |
 
@@ -161,4 +191,4 @@ Every non-key column depends on the whole key and nothing else, with three delib
 2. **`order_items.unit_price`** is a historical snapshot. It is the price at the time of ordering, not the current `products.price`, so it is not redundant.
 3. **`orders.total_amount`** is derived from `order_items`, but it is written only inside the `place_order` transaction together with the items. It keeps order lists fast and records exactly what the customer agreed to pay.
 
-`store_complaint_stats` is a **view**, not a table, so complaint counts are never stored twice.
+`store_complaint_stats` is a **view**, not a table, so complaint counts are never stored twice. `online_current_prices` is a view for the same reason.

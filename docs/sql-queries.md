@@ -1,6 +1,6 @@
 # Kadai — SQL reference
 
-Every important SQL object and query in the project, one line each. Files: `supabase/schema.sql`, `supabase/functions.sql`, `supabase/seed.sql`.
+Every important SQL object and query in the project, one line each. Files: `supabase/schema.sql`, `supabase/functions.sql`, `supabase/seed.sql`, `supabase/online.sql`, `supabase/online_seed.sql`.
 All of it runs on Supabase Postgres with the PostGIS and pg_trgm extensions.
 
 ## 1. Extensions
@@ -17,6 +17,7 @@ All of it runs on Supabase Postgres with the PostGIS and pg_trgm extensions.
 | `stores_location_idx` (GIST on `stores.location`) | Makes "shops within X km" (`ST_DWithin`) fast. |
 | `delivery_partners_location_idx` (GIST) | Makes "nearest free partner" fast, including the KNN `<->` ordering. |
 | `products_name_trgm_idx` (GIN, `gin_trgm_ops` on `name_normalized`) | Lets `%` and `<%` fuzzy matches use an index instead of scanning every product. |
+| `online_products_name_trgm_idx` (GIN) | The same fuzzy matching for products of online apps. |
 | `deliveries_one_active_per_partner` (partial UNIQUE where status is assigned/picked_up) | A partner can't hold two active deliveries. |
 | `products_store_name_unit_key` (UNIQUE) | A shop lists each product in each pack size only once. |
 | `orders_customer_idx`, `orders_store_idx`, `complaints_store_status_idx`, `notifications_user_idx`, `price_history_product_idx`, `penalties_store_idx` | B-tree indexes for the lists the app shows most (my orders, a shop's orders, complaint counts, unread notifications). |
@@ -26,6 +27,7 @@ All of it runs on Supabase Postgres with the PostGIS and pg_trgm extensions.
 | View | What it does |
 |---|---|
 | `store_complaint_stats` | Approved complaints per store in the last 90 days (0 if none), via `LEFT JOIN` + `COUNT`; the penalty tier is based on it. |
+| `online_current_prices` | The price in use for each online product, via `DISTINCT ON`: the newest customer price from the last 7 days, otherwise the sample price. |
 
 ```sql
 select s.store_id, s.name as store_name, s.status,
@@ -66,7 +68,10 @@ group by s.store_id;   -- name and status depend on the PK, so they need not be 
 | Function | What it does |
 |---|---|
 | `search_nearby(p_query, p_lat, p_lng, p_radius_km, p_sort_by)` | In-stock products in visible shops within the radius whose name matches the query even with typos, sorted by distance or price; closed shops kept with `is_open = false`. |
-| `compare_basket(p_items, p_lat, p_lng, p_radius_km, p_qty)` | For each nearby shop: the best match for every basket item, the missing items and the total; shops with the most items first, then cheapest, then nearest. |
+| `compare_basket(p_items, p_lat, p_lng, p_radius_km, p_qty, p_units)` | For each nearby shop and online app: the best match for every basket item, the packs needed, the missing items, the total and the app's fees. |
+| `is_same_product(p_wanted, p_name, p_label)` | Stops the basket from swapping products: `brown eggs` can be `eggs`, but `milk powder` can't be `tea powder`. Uses `name_words` and `has_word`. |
+| `pack_kind(p_unit)`, `pack_amount(p_unit)` | Turn a pack size into something comparable: `1 kg` is 1000 `g`, `1 dozen` is 12 `pc`. |
+| `report_online_price(p_platform_id, p_name, p_unit, p_price, p_user)` | Saves a price a customer saw in an app, adding the product if it is new. Refuses a price more than 4 times higher or lower than the current one. |
 
 Core of `search_nearby`:
 
@@ -80,18 +85,21 @@ order by case when p_sort_by = 'price' then p.price end,
          st_distance(s.location, v_here), p.price
 ```
 
-Core of `compare_basket`: a **LATERAL join** picks the single best product per shop per item:
+Core of `compare_basket`: shops and apps are put into one list with **UNION ALL**, then **DISTINCT ON** keeps the best product per seller and item. Everybody is compared on the same amount, so a seller with 500 g packs needs two for 1 kg:
 
 ```sql
-from nearby n cross join wanted w
-left join lateral (
-  select p.product_id, p.name_raw, p.unit, p.price
-  from products p
-  where p.store_id = n.store_id and p.quantity >= w.qty
-    and (p.name_normalized % w.item or w.item <% p.name_normalized)
-  order by similarity(p.name_normalized, w.item) desc, p.price
-  limit 1
-) m on true
+priced as (
+  select o.*, z.item, z.unit as wanted_unit,
+         ceil(z.qty * pack_amount(z.unit) / pack_amount(o.unit))::integer as packs
+  from close_offers o
+  join sizes z on z.pos = o.pos and pack_kind(z.unit) = pack_kind(o.unit)
+),
+best as (
+  select distinct on (p.kind, p.id, p.pos) p.*
+  from priced p
+  where p.stock is null or p.stock >= p.packs
+  order by p.kind, p.id, p.pos, p.likeness desc, p.packs * p.price, p.packs, p.product_id
+)
 ```
 
 ### Market dashboard
@@ -135,7 +143,8 @@ Each of these runs as **one transaction**: if any statement fails, everything is
 |---|---|---|
 | `GET /search` | `rpc search_nearby(...)` | Product search. |
 | `GET /insights` | `rpc platform_insights()` | The market dashboard, cached by the API for 30 seconds. |
-| `POST /basket/compare` | `rpc compare_basket(...)` | Basket comparison. |
+| `POST /basket/compare` | `rpc compare_basket(...)` | Basket comparison. Python then finds the cheapest plan (`services/plan.py`). |
+| `POST /online/prices` | `rpc report_online_price(...)` | A customer adds an online price. |
 | `POST /orders` | `rpc place_order(...)` | Places an order as one transaction. |
 | `PUT /orders/{id}/status` | `rpc set_order_status(...)` | Status change as one transaction (the rules for who may do what are checked in Python first). |
 | `GET /orders/mine` | `select ... from orders where customer_id = ? order by created_at desc` | A customer's orders (shops filter by `store_id in (...)`). |
@@ -150,6 +159,6 @@ Each of these runs as **one transaction**: if any statement fails, everything is
 
 | Statement | What it does |
 |---|---|
-| `alter table ... enable row level security` (all 11 tables, no policies) | The public anon key in the frontend can't read or write any table; only the backend's service role key can. |
+| `alter table ... enable row level security` (all 14 tables, no policies) | The public anon key in the frontend can't read or write any table; only the backend's service role key can. |
 | `create view ... with (security_invoker = true)` | The view runs with the caller's permissions, so it can't be used to get around RLS. |
 | `set search_path = public, extensions` on every function | Functions always find the right tables and can't be tricked by another schema. |

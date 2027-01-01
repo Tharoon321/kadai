@@ -8,8 +8,8 @@ Do the steps in order.
 
 1. Open the project at https://supabase.com/dashboard. If it says **Paused**, choose **Restore project** and wait until it is healthy.
 2. In the **SQL Editor**, run the files:
-   - **New project:** `schema.sql`, then `functions.sql`, then `seed.sql`.
-   - **Existing project:** only `functions.sql`. It is safe to run again, and it adds `platform_insights` for the dashboard.
+   - **New project:** `schema.sql`, `functions.sql`, `seed.sql`, `online.sql`, then `online_seed.sql`.
+   - **Existing project:** `functions.sql`, `online.sql`, then `online_seed.sql`. All three are safe to run again.
 3. In **Project Settings → API**, find the Project URL, the `anon` key and the `service_role` key. You will paste them into Render.
 
 ## 2. GitHub
@@ -102,6 +102,7 @@ In Render, open the service, choose an earlier deploy under **Events**, and sele
 | The first request takes about a minute | The free API was asleep. It stays awake while it has visitors. |
 | "blocked by CORS policy" in the browser console | `FRONTEND_ORIGINS` must match the website address exactly: `https://`, and no `/` at the end. |
 | "Can't reach Kadai right now" | The API is waking up, or `VITE_API_URL` is wrong. After changing it, deploy the website again. |
+| Only the basket comparison fails, with a 500 | `online.sql` has not been run in Supabase. Run it, then `online_seed.sql`. |
 | Only the dashboard fails, with a 500 | `functions.sql` in Supabase is an older version. Run it again. |
 | The deploy job says "not live" | The build failed or is slow. Look at the service's logs in Render. |
 | The deploy job says "HTTP 401" or "HTTP 404" | The deploy hook secret is wrong. Copy it from Render again. |
