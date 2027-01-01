@@ -11,10 +11,11 @@ export default function StatusTracker({ mode, status }) {
   return (
     <ol className="tracker">
       {steps.map((step, index) => {
-        const state = index < current ? 'done' : index === current ? 'current' : 'todo'
+        // The last step is finished as soon as it is reached.
+        const state = index < current || (index === current && index === steps.length - 1) ? 'done' : index === current ? 'current' : 'todo'
         const label = mode === 'pickup' && step === 'picked_up' ? 'Collected' : STEP_LABELS[step]
         return (
-          <li key={step} className={`tracker-step ${state}`} aria-current={state === 'current' ? 'step' : undefined}>
+          <li key={step} className={`tracker-step ${state}`} aria-current={index === current ? 'step' : undefined}>
             <span className="tracker-dot" aria-hidden="true">{state === 'done' ? '✓' : ''}</span>
             <span>{label}</span>
           </li>

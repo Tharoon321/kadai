@@ -40,7 +40,8 @@ FILLER_RE = re.compile(r"\b(?:for|at|each|per|price|rate|only)\b|[@/:=\-]")
 UNIT_PATTERN = r"^([0-9]*[1-9][0-9]*(\.[0-9]+)?|0+\.[0-9]*[1-9][0-9]*) (kg|g|l|ml|pc|pack|strip|dozen|m)$"
 
 
-# Everyday Tamil words, so common searches work without the AI and don't use up its daily limit.
+# Everyday Tamil words and other names for the same product, so common searches work
+# without the AI and don't use up its daily limit.
 TAMIL_WORDS = {
     "thakkali": "tomato", "தக்காளி": "tomato", "vengayam": "onion", "வெங்காயம்": "onion",
     "paal": "milk", "பால்": "milk", "thayir": "curd", "தயிர்": "curd", "arisi": "rice", "அரிசி": "rice",
@@ -49,6 +50,8 @@ TAMIL_WORDS = {
     "vendakkai": "ladies finger", "வெண்டைக்காய்": "ladies finger", "murungakkai": "drumstick",
     "vellarikkai": "cucumber", "thengai": "coconut", "தேங்காய்": "coconut", "kothamalli": "coriander leaves",
     "karuveppilai": "curry leaves", "ulundhu": "urad dal",
+    "dhal": "dal", "toor dhal": "toor dal", "urad dhal": "urad dal", "thuvaram paruppu": "toor dal",
+    "wheat flour": "wheat atta", "filter coffee": "coffee powder",
 }
 
 
@@ -71,6 +74,22 @@ def normalize_unit(text: str) -> str | None:
     if not match:
         return None
     return f"{_number(match.group(1))} {UNIT_WORDS[match.group(2).lower()]}"
+
+
+def split_size(text: str) -> tuple[str, str | None]:
+    """A typed basket item without its pack size: 'Milk 500ml' -> ('milk', '500 ml').
+
+    The size is None if there is none, or if it isn't a weight or volume.
+    """
+    clean = clean_text(text)
+    match = UNIT_RE.search(clean)
+    if not match:
+        return clean, None
+    name = " ".join((clean[: match.start()] + " " + clean[match.end():]).split())
+    unit = normalize_unit(match.group())
+    if not name or not unit or not re.match(UNIT_PATTERN, unit):
+        return clean, None
+    return name, unit if unit.split()[1] in ("kg", "g", "l", "ml") else None
 
 
 def _take(pattern: re.Pattern, text: str) -> tuple[re.Match | None, str]:

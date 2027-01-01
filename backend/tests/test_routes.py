@@ -103,32 +103,76 @@ def test_search_rejects_bad_input(client, params):
     assert client.get("/search", params=params).status_code == 422
 
 
-def test_basket_compare_ranks_and_explains(client, monkeypatch):
+def basket_row(kind, seller_id, name, lines, missing=(), **fees):
+    """A compare_basket row. lines: (position, item, packs, price)."""
+    return {"seller_type": kind, "seller_id": seller_id, "seller_name": name, "is_open": True,
+            "distance_km": 2.39 if kind == "shop" else None, "eta_minutes": None if kind == "shop" else 10,
+            "search_url": None if kind == "shop" else "https://app.test/?q={q}",
+            "delivery_fee": 0, "free_delivery_above": None, "handling_fee": 0, "min_order": 0,
+            "items_missing": list(missing), **fees,
+            "matched_items": [{"pos": pos, "item": item, "wanted_unit": "1 kg", "product_id": pos,
+                               "product_name": item, "name": item, "unit": "1 kg", "qty": qty, "unit_price": price}
+                              for pos, item, qty, price in lines]}
+
+
+def test_basket_compare_plans_across_shops_and_apps(client, monkeypatch):
     monkeypatch.setattr(basket_route, "normalize_query", lambda name: name.lower())
-    rows = [
-        {"store_id": 4, "store_name": "Uzhavan Fresh Vegetables", "distance_km": 1.93, "is_open": True,
-         "items_found": 1, "items_missing": ["eggs"], "basket_total": 56,
-         "matched_items": [{"item": "tomato", "product_id": 60, "qty": 2, "unit_price": 28}]},
-        {"store_id": 2, "store_name": "Sri Lakshmi Provision Store", "distance_km": 2.39, "is_open": True,
-         "items_found": 2, "items_missing": [], "basket_total": 140,
-         "matched_items": [{"item": "tomato", "product_id": 39, "qty": 2, "unit_price": 34},
-                           {"item": "eggs", "product_id": 30, "qty": 1, "unit_price": 72}]},
-    ]
-    db = use_db(FakeDB({}, {"compare_basket": rows}))
+    db = use_db(FakeDB({}, {"compare_basket": [
+        basket_row("shop", 2, "Lakshmi Store", [(1, "tomato", 2, 34), (2, "eggs", 1, 172)]),
+        basket_row("online", 1, "Zepto", [(2, "eggs", 1, 95)], ["tomato"], delivery_fee=30, handling_fee=8),
+    ]}))
 
     body = client.post("/basket/compare", json={
-        "items": [{"product_name": "Tomato", "qty": 2}, {"product_name": "Eggs"}],
+        "items": [{"product_name": "Tomato", "qty": 2, "unit": "1 kg"}, {"product_name": "Eggs"}],
         "lat": 12.84, "lng": 80.15}).json()
 
-    assert db.rpc_calls[0][1]["p_items"] == ["tomato", "eggs"]
-    assert db.rpc_calls[0][1]["p_qty"] == [2, 1]
-    assert body["best_store_id"] == 2  # the only shop with both items
-    assert [s["store_id"] for s in body["stores"]] == [2, 4]
-    assert body["stores"][0]["basket_total"] == 140.0
-    assert body["stores"][1]["items_missing"] == ["eggs"]
+    params = db.rpc_calls[0][1]
+    assert (params["p_items"], params["p_qty"], params["p_units"]) == (["tomato", "eggs"], [2, 1], ["1 kg", None])
+    assert [p["key"] for p in body["places"]] == ["shop-2", "online-1"]
+    assert [s["key"] for s in body["plan"]["stops"]] == ["shop-2", "online-1"]
+    assert (body["plan"]["total"], body["plan"]["fees"]) == (201.0, 38.0)
+    assert (body["single"]["total"], body["saving"]) == (240.0, 39.0)
+    assert [i["unit"] for i in body["items"]] == ["1 kg", "1 kg"]
     # no OpenRouter key in tests, so this is the plain-Python explanation
-    assert body["explanation"] == ("Sri Lakshmi Provision Store has all 2 items for Rs 140.00, "
-                                   "2.4 km away. No other nearby shop has every item.")
+    assert body["explanation"] == ("Buy tomato from Lakshmi Store (2.4 km), then eggs from Zepto. "
+                                   "You pay Rs 201.00 in all. "
+                                   "That is Rs 39.00 less than buying everything from Lakshmi Store.")
+
+
+def test_basket_compare_when_nobody_has_anything(client, monkeypatch):
+    monkeypatch.setattr(basket_route, "normalize_query", lambda name: name)
+    use_db(FakeDB({}))
+    body = client.post("/basket/compare", json={"items": [{"product_name": "saffron"}], "lat": 12, "lng": 80}).json()
+    assert (body["places"], body["plan"], body["items"][0]["unit"]) == ([], None, None)
+
+
+@pytest.mark.parametrize("unit", ["0 kg", "half kilo", "1kg", "-1 kg"])
+def test_basket_compare_rejects_bad_pack_sizes(client, unit):
+    use_db(FakeDB({}))
+    body = {"items": [{"product_name": "rice", "unit": unit}], "lat": 12.84, "lng": 80.15}
+    assert client.post("/basket/compare", json=body).status_code == 422
+
+
+ONLINE_PRICE = {"platform_id": 2, "name": "tomato", "unit": "500 g", "price": 21.5}
+
+
+def test_customer_adds_an_online_price(client):
+    db = use_db(FakeDB({}, {"report_online_price": 77}))
+    assert client.post("/online/prices", json=ONLINE_PRICE).status_code == 401
+    as_user("shopkeeper")
+    assert client.post("/online/prices", json=ONLINE_PRICE).status_code == 403
+    as_user("customer")
+    response = client.post("/online/prices", json=ONLINE_PRICE)
+    assert (response.status_code, response.json()) == (201, {"price_id": 77})
+    assert db.rpc_calls[0][1] == {"p_platform_id": 2, "p_name": "tomato", "p_unit": "500 g",
+                                  "p_price": "21.50", "p_user": "u1"}
+
+
+@pytest.mark.parametrize("change", [{"price": 0}, {"price": -5}, {"unit": "500"}, {"name": " "}, {"platform_id": 0}])
+def test_online_price_rejects_bad_input(client, change):
+    use_db(FakeDB({}))
+    as_user("customer")
+    assert client.post("/online/prices", json={**ONLINE_PRICE, **change}).status_code == 422
 
 
 def test_basket_compare_rejects_empty_basket(client):
@@ -370,3 +414,12 @@ def test_database_errors_are_readable(client, code, message, status, detail):
     assert response.status_code == status
     assert detail in response.json()["detail"]
     assert "constraint" not in response.json()["detail"]
+
+
+def test_a_size_typed_with_the_name_is_used_as_the_pack_size(client, monkeypatch):
+    monkeypatch.setattr(basket_route, "normalize_query", lambda name: name)
+    db = use_db(FakeDB({}))
+    items = [{"product_name": "Milk 500ml"}, {"product_name": "sugar 1 kg", "unit": "500 g"}]
+    client.post("/basket/compare", json={"items": items, "lat": 12, "lng": 80})
+    params = db.rpc_calls[0][1]
+    assert (params["p_items"], params["p_units"]) == (["milk", "sugar"], ["500 ml", "500 g"])

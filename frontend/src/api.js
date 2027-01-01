@@ -69,17 +69,21 @@ export const getStore = (storeId) => request(`/stores/${storeId}`)
 export const getStoreProducts = (storeId) => request(`/stores/${storeId}/products`)
 
 // ---------- basket ----------
-// items: [{ name, qty }]
+// items: [{ name, qty, unit? }]
 export const compareBasket = ({ items, lat, lng, radiusKm = 5 }) =>
   request('/basket/compare', {
     method: 'POST',
     body: {
-      items: items.map((item) => ({ product_name: item.name, qty: item.qty })),
+      items: items.map((item) => ({ product_name: item.name, qty: item.qty, unit: item.unit || null })),
       lat,
       lng,
       radius_km: radiusKm,
     },
   })
+
+// The price a customer sees in an online app. Used in comparisons for 7 days.
+export const addOnlinePrice = ({ platformId, name, unit, price }) =>
+  request('/online/prices', { method: 'POST', body: { platform_id: platformId, name, unit, price } })
 
 // ---------- orders ----------
 // items: [{ productId, qty }]

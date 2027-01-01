@@ -35,7 +35,12 @@ async function signUp(id, email, meta) {
   return (await rows('select * from profiles where user_id = $1', [id]))[0]
 }
 
-test('functions.sql can be run again', () => db.exec(readSql('functions.sql')))
+test('the function and online files can be run again', async () => {
+  const count = () => value('select count(*)::int from online_prices')
+  const before = await count()
+  for (const file of ['functions.sql', 'online.sql', 'online_seed.sql']) await db.exec(readSql(file))
+  assert.equal(await count(), before)
+})
 
 test('seed data is complete', async () => {
   assert.equal(await value('select count(*)::int from stores'), 10)
@@ -87,17 +92,72 @@ test('latitude and longitude are not swapped', async () => {
   assert.ok(Math.abs(partner.lat - 12.836) < 1e-9 && partner.is_available)
 })
 
+const compare = (items, qty = null, units = null) =>
+  rows('select * from compare_basket($1::text[], 12.84, 80.15, 5, $2::int[], $3::text[])', [items, qty, units])
+const line = (result, seller, item) =>
+  result.find((r) => r.seller_name === seller)?.matched_items.find((l) => l.item === item)
+
 test('basket compare ranks complete baskets first', async () => {
-  const result = await rows("select * from compare_basket(array['tomato','onion','toned milk','eggs'], 12.84, 80.15, 5)")
-  assert.deepEqual(result.map((r) => [r.store_name, r.items_found, Number(r.basket_total)]), [
+  const result = await compare(['tomato', 'onion', 'toned milk', 'eggs'])
+  const shops = result.filter((r) => r.seller_type === 'shop')
+  assert.deepEqual(shops.map((r) => [r.seller_name, r.items_found, Number(r.basket_total)]), [
     ['Sri Lakshmi Provision Store', 4, 173],
     ['Uzhavan Fresh Vegetables', 2, 64],
     ['Pasumai Vegetables', 2, 68],
     ['Annai Kirana Stores', 2, 104],
   ])
-  assert.deepEqual(result[1].items_missing, ['toned milk', 'eggs'])
-  const [best] = await rows("select basket_total from compare_basket(array['tomato','eggs'], 12.84, 80.15, 5, array[2,1])")
+  assert.deepEqual(shops[1].items_missing, ['toned milk', 'eggs'])
+  const [best] = (await compare(['tomato', 'eggs'], [2, 1])).filter((r) => r.seller_type === 'shop')
   assert.equal(Number(best.basket_total), 2 * 34 + 72)
+})
+
+test('a basket item is never swapped for a different product', async () => {
+  const wrong = ['tomato ketchup', 'milk powder', 'washing powder', 'green tea', 'lemon soap', 'coconut oil',
+    'potato chips', 'bourbon biscuits', '9v battery', 'paracetamol 250']
+  for (const item of wrong) assert.deepEqual(await compare([item]), [], item)
+  const same = { 'brown eggs': 'eggs', 'colgate toothpaste': 'toothpaste', 'ponni boiled rice': 'ponni rice',
+    'tooth paste': 'toothpaste', 'green chilly': 'green chilli', tomatto: 'tomato', egg: 'eggs' }
+  for (const [item, name] of Object.entries(same)) {
+    const names = new Set((await compare([item])).flatMap((r) => r.matched_items.map((l) => l.name)))
+    assert.deepEqual([...names], [name], item)
+  }
+})
+
+test('every online app is compared with its fees and a search link', async () => {
+  const online = (await compare(['tomato', 'onion'])).filter((r) => r.seller_type === 'online')
+  assert.deepEqual(online.map((r) => r.seller_name).sort(),
+    ['Amazon Now', 'BigBasket', 'Blinkit', 'Flipkart Minutes', 'Swiggy Instamart', 'Zepto'])
+  for (const app of online) {
+    assert.ok(app.eta_minutes > 0 && app.distance_km === null && app.search_url.includes('{q}'))
+    assert.ok(app.matched_items.every((l) => l.source === 'sample'))
+  }
+  await rows("update online_platforms set is_active = false where name = 'Zepto'")
+  assert.ok(!(await compare(['tomato'])).some((r) => r.seller_name === 'Zepto'))
+  await rows("update online_platforms set is_active = true where name = 'Zepto'")
+})
+
+test('pack sizes are converted, so everybody is compared on the same amount', async () => {
+  const tomato = line(await compare(['tomato']), 'Zepto', 'tomato') // sells 500 g; shops sell 1 kg
+  assert.deepEqual([tomato.wanted_unit, tomato.unit, tomato.qty, tomato.line_total], ['1 kg', '500 g', 2, 38])
+  const eggs = line(await compare(['eggs'], [1], ['6 pc']), 'Annai Kirana Stores', 'eggs')
+  assert.deepEqual([eggs.unit, eggs.qty], ['1 dozen', 1]) // a dozen is the smallest pack there
+  const rice = line(await compare(['ponni rice'], [1], ['5 kg']), 'Blinkit', 'ponni rice')
+  assert.deepEqual([rice.unit, rice.qty, rice.line_total], ['5 kg', 1, 329]) // cheaper than 5 x 1 kg
+  assert.equal((await compare(['bread'], [1], ['1 kg'])).length, 0) // packs can't be weighed
+})
+
+test('a weak match loses to sellers that have the real item', async () => {
+  await rows("delete from products where name_normalized = 'onion' and store_id = $1", [await storeId('Pasumai Vegetables')])
+  assert.equal(line(await compare(['onion']), 'Pasumai Vegetables', 'onion'), undefined) // not 'small onion'
+  await rows(`insert into products (store_id, name_raw, name_normalized, unit, price, quantity)
+              values ($1, 'Big Onion', 'onion', '1 kg', 38, 100)`, [await storeId('Pasumai Vegetables')])
+})
+
+test('basket compare rejects bad input', async () => {
+  await assert.rejects(compare([]), /between 1 and 30/)
+  await assert.rejects(compare(['tomato'], [0]), /at least 1/)
+  await assert.rejects(compare(['tomato', 'onion'], [1]), /p_qty/)
+  await assert.rejects(compare(['tomato'], [1], ['1 kg', '1 kg']), /p_units/)
 })
 
 test('the nearest free partner is found and off-duty ones are skipped', async () => {
@@ -115,6 +175,25 @@ test('signing up creates a profile, and never an admin', async () => {
   await rows("update profiles set role = 'admin' where user_id = $1", [ADMIN])
   await signUp(RIDER, 'rider@kadai.test', { full_name: 'Ravi', role: 'delivery' })
   assert.equal(await available(RIDER), false)
+})
+
+test('customers can add online prices, and they expire', async () => {
+  const zepto = await value("select platform_id from online_platforms where name = 'Zepto'")
+  const report = (name, unit, price) => value('select report_online_price($1, $2, $3, $4, $5)', [zepto, name, unit, price, CUSTOMER])
+  const zeptoTomato = async () => line(await compare(['tomato']), 'Zepto', 'tomato')
+
+  const id = await report('tomato', '500 g', 25)
+  assert.deepEqual([(await zeptoTomato()).unit_price, (await zeptoTomato()).source], [25, 'customer'])
+  await rows("update online_prices set created_at = now() - interval '8 days' where price_id = $1", [id])
+  assert.deepEqual([(await zeptoTomato()).unit_price, (await zeptoTomato()).source], [19, 'sample'])
+
+  await report('Jaggery', '500 g', 60) // new to this app
+  assert.equal(line(await compare(['jaggery']), 'Zepto', 'jaggery').product_name, 'Jaggery')
+
+  await assert.rejects(report('tomato', '500 g', 1900), /very different/)
+  await assert.rejects(report('tomato', 'half kilo', 20), /online_products_unit_check/)
+  await assert.rejects(value('select report_online_price(999, $1, $2, 20, $3)', ['tomato', '500 g', CUSTOMER]), /not found/)
+  await assert.rejects(rows("insert into online_prices (online_product_id, price, source) select online_product_id, 5, 'customer' from online_products limit 1"), /reporter_check/)
 })
 
 test('role triggers protect owners and partners', async () => {

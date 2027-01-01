@@ -36,7 +36,7 @@ export default function Home() {
           <ShoppingBasket className="feature-icon" size={26} aria-hidden="true" />
           <strong>Compare a whole basket</strong>
           <span className="muted">
-            {items.length ? `${items.length} item${items.length > 1 ? 's' : ''} in your basket` : 'Add items from search, then see which shop is cheapest.'}
+            {items.length ? `${items.length} item${items.length > 1 ? 's' : ''} in your basket` : 'Add items from search, then see the best way to buy them from shops and online apps.'}
           </span>
         </Link>
         <Link to="/orders" className="card feature">

@@ -1,4 +1,5 @@
-// The shopping list for basket compare: [{ name, qty }], kept in this browser.
+// The shopping list for basket compare, kept in this browser: [{ name, qty, unit }].
+// unit is the pack size to compare, e.g. '1 kg'. Without it, the size nearby shops sell is used.
 import { createContext, useContext, useState } from 'react'
 
 const STORAGE_KEY = 'kadai.basket'
@@ -39,11 +40,14 @@ export function BasketProvider({ children }) {
   const setQty = (name, qty) =>
     update(items.map((item) => (item.name === name ? { ...item, qty: Math.min(Math.max(qty, 1), 100) } : item)))
 
+  const setUnit = (name, unit) =>
+    update(items.map((item) => (item.name === name ? { ...item, unit: unit || undefined } : item)))
+
   const remove = (name) => update(items.filter((item) => item.name !== name))
   const clear = () => update([])
 
   return (
-    <BasketContext.Provider value={{ items, has, add, setQty, remove, clear, full: items.length >= MAX_ITEMS }}>
+    <BasketContext.Provider value={{ items, has, add, setQty, setUnit, remove, clear, full: items.length >= MAX_ITEMS }}>
       {children}
     </BasketContext.Provider>
   )

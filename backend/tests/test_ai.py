@@ -1,17 +1,17 @@
 """ai.py with OpenRouter mocked: good replies, bad replies, timeouts, no key."""
+from decimal import Decimal
+
 import httpx
 import pytest
 
 from app import ai
 
-BASKET = [
-    {"store_name": "Uzhavan Fresh Vegetables", "distance_km": 1.93, "is_open": True,
-     "items_found": 2, "items_missing": ["toned milk", "eggs"], "basket_total": 64.0},
-    {"store_name": "Sri Lakshmi Provision Store", "distance_km": 2.39, "is_open": True,
-     "items_found": 4, "items_missing": [], "basket_total": 173.0},
-]
-BASKET_FALLBACK = ("Sri Lakshmi Provision Store has all 4 items for Rs 173.00, 2.4 km away. "
-                   "No other nearby shop has every item.")
+STOP = {"name": "Sri Lakshmi Provision Store", "type": "shop", "distance_km": 2.39, "total": Decimal("173.00"),
+        "lines": [{"item": "tomato"}, {"item": "eggs"}]}
+ONE_PLACE = {"stops": [STOP], "total": Decimal("173.00"), "fees": Decimal("0.00"), "items_missing": []}
+PLANS = {"best": ONE_PLACE, "single": ONE_PLACE, "saving": None}
+PLAN_FALLBACK = ("Buy everything from Sri Lakshmi Provision Store (2.4 km) for Rs 173.00. "
+                 "Splitting the list would not save enough to be worth it.")
 
 
 # ---------- normalize_query ----------
@@ -109,29 +109,39 @@ def test_parse_falls_back_when_llm_gives_nulls(llm):
     assert ai.parse_shopkeeper_input("ponni rice")["source"] == "fallback"
 
 
-# ---------- explain_basket ----------
+# ---------- explain_plans ----------
 
 def test_explain_uses_llm_reply_with_known_numbers(llm):
-    llm["reply"] = ("Sri Lakshmi Provision Store has all 4 items for Rs 173. "
-                    "It is only 2.4 km away and open now.")
-    assert ai.explain_basket(BASKET) == llm["reply"]
+    llm["reply"] = "Get everything from Sri Lakshmi Provision Store for Rs 173. It is only 2.4 km away."
+    assert ai.explain_plans(PLANS, [STOP]) == llm["reply"]
     # the prompt carries numbers worked out in Python
     prompt = llm["calls"][0]["json"]["messages"][1]["content"]
-    assert "Basket total: Rs 173.00" in prompt
+    assert "Total to pay: Rs 173.00" in prompt
 
 
 def test_explain_rejects_invented_numbers(llm):
-    llm["reply"] = "Sri Lakshmi Provision Store saves you Rs 50. It has all 4 items."
-    assert ai.explain_basket(BASKET) == BASKET_FALLBACK
+    llm["reply"] = "Sri Lakshmi Provision Store saves you Rs 50. It has everything."
+    assert ai.explain_plans(PLANS, [STOP]) == PLAN_FALLBACK
+
+
+@pytest.mark.parametrize("reply", [
+    "Buy from Sri Lakshmi Provision Store for Rs 173. You will save on delivery.",  # there is no saving
+    "Get everything from Flipkart Minutes for Rs 173.",                             # not the place in the plan
+    "Sri Lakshmi Provision Store has everything you need.",                         # no total
+])
+def test_explain_rejects_wrong_claims(llm, reply):
+    llm["reply"] = reply
+    assert ai.explain_plans(PLANS, [STOP]) == PLAN_FALLBACK
 
 
 def test_explain_falls_back_on_timeout(llm):
     llm["error"] = httpx.ReadTimeout("too slow")
-    assert ai.explain_basket(BASKET) == BASKET_FALLBACK
+    assert ai.explain_plans(PLANS, [STOP]) == PLAN_FALLBACK
 
 
 def test_explain_empty_result_makes_no_call(llm):
-    assert ai.explain_basket([]).startswith("None of the nearby shops")
+    nothing = {"best": None, "single": None, "saving": None}
+    assert ai.explain_plans(nothing, []).startswith("Nobody nearby or online")
     assert llm["calls"] == []
 
 

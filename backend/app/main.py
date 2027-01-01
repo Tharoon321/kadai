@@ -15,6 +15,7 @@ from app.routes import (
     health,
     insights,
     notifications,
+    online,
     orders,
     products,
     search,
@@ -26,7 +27,8 @@ logging.basicConfig(level=logging.INFO)
 app = FastAPI(
     title="Kadai API",
     version="1.0.0",
-    description="Hyperlocal shop finder for Chennai: search, basket compare, orders, delivery and price reports.",
+    description="Hyperlocal shop finder for Chennai: search, basket compare with online apps, orders, "
+                "delivery and price reports.",
 )
 app.add_middleware(
     CORSMiddleware,
@@ -36,7 +38,7 @@ app.add_middleware(
 )
 register_error_handlers(app)
 
-for module in (health, search, stores, products, basket, orders, delivery,
+for module in (health, search, stores, products, basket, online, orders, delivery,
                complaints, admin, notifications, insights):
     app.include_router(module.router)
 

@@ -1,129 +1,88 @@
-"""services/basket.py: ranking and the facts behind the basket explanation."""
+"""services/basket.py: totals, fees, ranking and the retry with the typed word."""
 from decimal import Decimal
 
-from app.services.basket import (
-    best_store_facts,
-    compare_stores,
-    fallback_explanation,
-    line_total,
-    rank_stores,
-    retry_names,
-    store_summary,
-)
+from app.services.basket import compare_places, compared_sizes, line_total, place_summary, retry_names
 
 
-def store(name, found, missing, total, km):
-    return {"store_name": name, "items_found": found, "items_missing": missing,
-            "basket_total": total, "distance_km": km, "is_open": True}
+def row(name, lines, missing=(), kind="shop", km=1.0, **fees):
+    """A row shaped like the compare_basket SQL function returns it. lines: (item, qty, price)."""
+    return {"seller_type": kind, "seller_id": 1, "seller_name": name,
+            "distance_km": km if kind == "shop" else None, "eta_minutes": None if kind == "shop" else 12,
+            "is_open": True, "search_url": None if kind == "shop" else "https://app.test/s?q={q}",
+            "delivery_fee": 0, "free_delivery_above": None, "handling_fee": 0, "min_order": 0,
+            "items_found": len(lines), "items_missing": list(missing), "basket_total": 0,
+            "matched_items": [{"pos": pos, "item": item, "wanted_unit": "1 kg", "product_id": pos,
+                               "product_name": item.title(), "name": item, "unit": "1 kg", "qty": qty,
+                               "unit_price": price}
+                              for pos, (item, qty, price) in enumerate(lines, start=1)], **fees}
 
 
-def test_rank_puts_complete_baskets_first_then_cheapest_then_nearest():
-    stores = [
-        store("Partial cheap", 1, ["eggs"], 10.0, 0.5),
-        store("Full far", 2, [], 100.0, 3.0),
-        store("Full near", 2, [], 100.0, 1.0),
-        store("Full cheap", 2, [], 90.0, 4.0),
-    ]
-    assert [s["store_name"] for s in rank_stores(stores)] == [
-        "Full cheap", "Full near", "Full far", "Partial cheap"]
-
-
-def test_saving_is_exact_money():
-    facts = best_store_facts([store("A", 2, [], 70.1, 1.0), store("B", 2, [], 70.3, 2.0)])
-    assert facts["saving"] == Decimal("0.20")  # not 0.19999999999999 from floats
-    assert fallback_explanation(facts) == (
-        "A has all 2 items for Rs 70.10, 1.0 km away. That is Rs 0.20 less than B.")
-
-
-def test_same_price_mentions_distance():
-    facts = best_store_facts([store("A", 2, [], 50, 1.0), store("B", 2, [], 50, 2.0)])
-    assert fallback_explanation(facts).endswith("B costs the same but is farther away.")
-
-
-def test_partial_basket_lists_missing_items():
-    facts = best_store_facts([store("A", 1, ["eggs", "milk"], 30, 1.26)])
-    assert facts["items_wanted"] == 3
-    assert facts["distance_km"] == Decimal("1.3")
-    assert fallback_explanation(facts) == (
-        "A has 1 of your 3 items for Rs 30.00, 1.3 km away. It does not have eggs, milk.")
-
-
-def test_no_stores():
-    assert best_store_facts([]) is None
-    assert fallback_explanation(None).startswith("None of the nearby shops")
-
-
-# ---------- compare_basket rows -> store summaries ----------
-
-def sql_row(store_id, name, km, lines, missing):
-    """A row shaped like the compare_basket SQL function returns it."""
-    return {"store_id": store_id, "store_name": name, "distance_km": km, "is_open": True,
-            "items_found": len(lines), "items_missing": missing, "basket_total": 0,
-            "matched_items": [{"item": item, "product_id": i, "qty": qty, "unit_price": price}
-                              for i, (item, qty, price) in enumerate(lines, start=1)]}
-
-
-def test_line_total():
+def test_line_total_is_exact_money():
     assert line_total(12.5, 3) == Decimal("37.50")
     assert line_total(0.1, 3) == Decimal("0.30")  # floats would give 0.30000000000000004
 
 
-def test_store_summary_adds_up_lines_in_python():
-    summary = store_summary(sql_row(1, "A", 1.2, [("tomato", 2, 28), ("onion", 3, 36.5)], []))
-    assert [line["line_total"] for line in summary["matched_items"]] == [Decimal("56.00"), Decimal("109.50")]
-    assert summary["basket_total"] == Decimal("165.50")
-    assert summary["complete"] is True
-    assert summary["items_found"] == 2
+def test_shop_total_has_no_fees():
+    place = place_summary(row("A", [("tomato", 2, 28), ("onion", 3, 36.5)]))
+    assert [line["line_total"] for line in place["matched_items"]] == [Decimal("56.00"), Decimal("109.50")]
+    assert (place["items_total"], place["fees"], place["total"]) == (Decimal("165.50"), 0, Decimal("165.50"))
+    assert place["complete"] and place["key"] == "shop-1"
 
 
-def test_store_summary_with_missing_items():
-    summary = store_summary(sql_row(1, "A", 1.2, [("eggs", 1, 72)], ["tomato", "onion"]))
-    assert summary["complete"] is False
-    assert summary["items_missing"] == ["tomato", "onion"]
-    assert summary["basket_total"] == Decimal("72.00")
+def test_online_total_adds_fees_until_delivery_is_free():
+    fees = {"delivery_fee": 25, "free_delivery_above": 199, "handling_fee": 10}
+    small = place_summary(row("App", [("tomato", 1, 198)], kind="online", **fees))
+    large = place_summary(row("App", [("tomato", 1, 199)], kind="online", **fees))
+    assert (small["fees"], small["total"]) == (35, 233)
+    assert (large["fees"], large["total"]) == (10, 209)
 
 
-def test_compare_stores_ranks_complete_first_even_if_dearer():
-    rows = [
-        sql_row(1, "Cheap but missing eggs", 0.5, [("tomato", 1, 28), ("onion", 1, 36)], ["eggs"]),
-        sql_row(2, "Has everything", 2.4, [("tomato", 1, 34), ("onion", 1, 42), ("eggs", 1, 72)], []),
-        sql_row(3, "Has everything, dearer", 1.0, [("tomato", 1, 40), ("onion", 1, 45), ("eggs", 1, 78)], []),
-    ]
-    ranked = compare_stores(rows)
-    assert [s["store_name"] for s in ranked] == [
-        "Has everything", "Has everything, dearer", "Cheap but missing eggs"]
-    assert ranked[0]["basket_total"] == Decimal("148.00")
-    # and the explanation facts compare the two complete stores
-    facts = best_store_facts(ranked)
-    assert facts["next_store"] == "Has everything, dearer"
-    assert facts["saving"] == Decimal("15.00")
+def test_below_minimum_says_how_much_is_missing():
+    place = place_summary(row("App", [("lemon", 1, 24)], kind="online", min_order=99))
+    assert place["below_minimum"] == 75
 
 
-def test_compare_stores_with_no_rows():
-    assert compare_stores([]) == []
+def test_online_lines_link_to_a_search_in_the_app():
+    place = place_summary(row("App", [("toor dal", 1, 90)], kind="online"))
+    assert place["matched_items"][0]["url"] == "https://app.test/s?q=Toor%20Dal"
+    assert place_summary(row("A", [("toor dal", 1, 90)]))["matched_items"][0]["url"] is None
 
 
-# ---------- retry when the AI renames an item into something no shop has ----------
+def test_ranking():
+    """Most items, then places that take the order now, then cheapest, then nearest."""
+    ranked = compare_places([
+        row("Partial cheap", [("tomato", 1, 10)], ["eggs"], km=0.5),
+        row("Full far", [("tomato", 1, 50), ("eggs", 1, 50)], km=3.0),
+        row("Full near", [("tomato", 1, 50), ("eggs", 1, 50)], km=1.0),
+        row("Needs a bigger order", [("tomato", 1, 20), ("eggs", 1, 20)], kind="online", min_order=99),
+        {**row("Closed now", [("tomato", 1, 5), ("eggs", 1, 5)]), "is_open": False},
+        row("Online with fees", [("tomato", 1, 40), ("eggs", 1, 40)], kind="online", delivery_fee=10),
+    ])
+    assert [p["name"] for p in ranked] == [
+        "Online with fees", "Full near", "Full far", "Closed now", "Needs a bigger order", "Partial cheap"]
 
-def missing(name, items_missing):
-    return {"store_name": name, "items_missing": items_missing}
+
+def test_compared_sizes_by_position():
+    places = compare_places([row("A", [("tomato", 1, 28)], ["saffron"])])
+    assert compared_sizes(places, 2) == ["1 kg", None]
+
+
+# ---------- retry when the AI renames an item into something nobody has ----------
+
+def missing(*items):
+    return {"items_missing": list(items)}
 
 
 def test_retry_uses_typed_word_when_ai_word_found_nowhere():
-    stores = [missing("A", ["vengayam"]), missing("B", ["vengayam", "eggs"])]
-    assert retry_names(["tomato", "vengayam", "eggs"], ["tomato", "onion", "eggs"], stores) == [
+    places = [missing("vengayam"), missing("vengayam", "eggs")]
+    assert retry_names(["tomato", "vengayam", "eggs"], ["tomato", "onion", "eggs"], places) == [
         "tomato", "onion", "eggs"]
 
 
-def test_no_retry_when_ai_word_is_found():
-    stores = [missing("A", []), missing("B", ["tomato"])]
-    assert retry_names(["tomato"], ["thakkali"], stores) is None
+def test_no_retry_when_ai_word_is_found_or_nothing_was_renamed():
+    assert retry_names(["tomato"], ["thakkali"], [missing(), missing("tomato")]) is None
+    assert retry_names(["saffron"], ["saffron"], [missing("saffron")]) is None
 
 
-def test_no_retry_when_nothing_was_renamed():
-    stores = [missing("A", ["saffron"])]
-    assert retry_names(["saffron"], ["saffron"], stores) is None
-
-
-def test_retry_when_no_shop_matched_anything():
+def test_retry_when_nobody_matched_anything():
     assert retry_names(["vengayam"], ["onion"], []) == ["onion"]

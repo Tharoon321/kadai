@@ -11,8 +11,8 @@ from decimal import Decimal
 
 import httpx
 
-from app.services.basket import best_store_facts, facts_text, fallback_explanation
 from app.services.complaints import fallback_note, note_facts_text, price_gap
+from app.services.plan import facts_text, fallback_explanation
 from app.services.text import TAMIL_WORDS, clean_text, parse_listing, validate_listing
 
 log = logging.getLogger(__name__)
@@ -42,9 +42,10 @@ PARSE_PROMPT = (
 )
 
 EXPLAIN_PROMPT = (
-    "Write exactly 2 short, friendly sentences telling a shopper why this store is the "
-    "best choice for their basket. Use only the facts given. Do not calculate anything "
-    "and do not use any number that is not in the facts."
+    "Write exactly 2 short, friendly sentences telling a shopper the best way to buy their "
+    "basket: what to buy where, the total, and the saving if one is given. Name every place. If no "
+    "saving is given, don't mention saving money. Fees are a cost, never a saving. Use only the facts "
+    "given. Do not calculate anything and do not use any number that is not in the facts."
 )
 
 NOTE_PROMPT = (
@@ -156,19 +157,27 @@ def _numbers_are_from(reply: str, source: str) -> bool:
     return all(Decimal(n) in allowed for n in _NUMBER_RE.findall(reply))
 
 
-def explain_basket(result: list[dict]) -> str:
-    """Two short sentences about the cheapest store, from compare_basket rows.
+def _tells_the_plan(reply: str, plans: dict) -> bool:
+    """True if the reply has the total and every place, and claims a saving only if there is one."""
+    numbers = {Decimal(n) for n in _NUMBER_RE.findall(reply)}
+    claims_saving = re.search(r"\b(?:sav(?:e|es|ed|ing|ings)|cheaper|less than)\b", reply, re.IGNORECASE)
+    return (plans["best"]["total"] in numbers
+            and all(stop["name"].lower() in reply.lower() for stop in plans["best"]["stops"])
+            and (not claims_saving or (plans["saving"] is not None and plans["saving"] in numbers)))
+
+
+def explain_plans(plans: dict, places: list[dict]) -> str:
+    """Two short sentences about the best plan, from plan.best_plans.
 
     Python works out every number first. The LLM only words them, and a reply
-    with any number that isn't in the facts is thrown away.
+    with a wrong number, a missing place or an invented saving is thrown away.
     """
-    facts = best_store_facts(result)
-    fallback = fallback_explanation(facts)
-    if facts is None:
+    fallback = fallback_explanation(plans, places)
+    if plans["best"] is None:
         return fallback
-    source = facts_text(facts)
-    reply = _chat(EXPLAIN_PROMPT, source, max_tokens=120)
-    if reply and len(reply) <= 400 and _numbers_are_from(reply, source):
+    source = facts_text(plans)
+    reply = _chat(EXPLAIN_PROMPT, source, max_tokens=140)
+    if reply and len(reply) <= 500 and _numbers_are_from(reply, source) and _tells_the_plan(reply, plans):
         return reply
     return fallback
 

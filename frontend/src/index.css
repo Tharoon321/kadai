@@ -3,7 +3,7 @@
   --bg: #f6f7f4;
   --surface: #ffffff;
   --text: #1c2420;
-  --muted: #5d6a63;
+  --muted: #54615a;
   --border: #dfe4df;
   --brand: #15803d;
   --brand-strong: #166534;
@@ -82,7 +82,7 @@ section.card { margin: 12px 0; }
 .navbar-inner { max-width: 1100px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; font-family: var(--display); font-weight: 800; font-size: 1.25rem; color: var(--brand-strong); text-decoration: none; }
 .nav-links { display: flex; gap: 4px; align-items: center; }
-.nav-link { color: var(--text); text-decoration: none; padding: 6px 10px; border-radius: 8px; font-size: 0.95rem; }
+.nav-link { display: inline-flex; align-items: center; color: var(--text); text-decoration: none; padding: 6px 10px; border-radius: 8px; font-size: 0.95rem; }
 .nav-link.active, .nav-link:hover { background: var(--brand-soft); }
 /* Phones: the links move under the logo when they don't fit beside it. */
 @media (max-width: 560px) {
@@ -123,6 +123,8 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .tag-open { background: var(--brand-soft); color: var(--brand-strong); }
 .tag-closed { background: var(--border); color: var(--muted); }
 .tag-best { background: var(--brand); color: var(--on-brand); }
+.tag-online { background: var(--info-soft); color: var(--text); }
+.tag-sample { background: var(--warn-soft); color: var(--warn); }
 .tag[class*='tag-status-'], .tag[class*='tag-complaint-'] { background: var(--info-soft); color: var(--text); }
 .tag-status-delivered, .tag-status-picked_up, .tag-complaint-approved { background: var(--brand-soft); color: var(--brand-strong); }
 .tag-status-cancelled, .tag-complaint-dismissed { background: var(--border); color: var(--muted); }
@@ -219,6 +221,25 @@ input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible
 .compare-table .detail-row td { background: var(--bg); }
 .tick { color: var(--brand-strong); font-weight: 600; }
 .order-inline { margin-top: 10px; }
+.size-select { max-width: 200px; }
+.plan .warning { margin: 8px 0; }
+.plan-total { font-size: 1.1rem; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.plan-stops { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 12px; align-items: start; }
+.plan-stop { display: grid; gap: 10px; justify-items: stretch; }
+.plan-stop-head { display: flex; gap: 10px; align-items: flex-start; }
+.plan-stop-head > div { flex: 1; }
+.plan-stop-head h3 { font-size: 1.05rem; margin: 0; }
+.line-list { gap: 10px; }
+.line { display: flex; justify-content: space-between; gap: 12px; }
+.line-extra { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 0.875rem; }
+.price-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 8px 0; }
+.price-form label { display: grid; font-size: 0.875rem; }
+.price-form input { width: 150px; }
+.price-form .status { flex-basis: 100%; }
+.below-minimum { color: var(--warn); font-weight: 400; }
+.ordered { color: var(--brand-strong); }
+@media (min-width: 720px) { .plan-stops { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); } }
+@media (max-width: 560px) { .basket-list li { flex-wrap: wrap; } .basket-name { flex-basis: 100%; } }
 /* On phones each shop becomes a stacked card. */
 @media (max-width: 719px) {
   .compare-table thead { display: none; }
